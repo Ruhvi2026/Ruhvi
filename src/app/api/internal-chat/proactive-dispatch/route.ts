@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import crypto from 'crypto';
 import { verifySessionToken } from '@/lib/auth/verify-session';
 import { getServiceClient } from '@/lib/supabase/service';
 import {
@@ -19,24 +20,35 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function timingSafeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 async function verifyAuthorization(req: NextRequest): Promise<boolean> {
   const cronSecret = process.env.CRON_SECRET;
-  const internalSecret =
-    process.env.INTERNAL_DISPATCH_SECRET ||
-    cronSecret ||
-    'ruhvi-internal-cron-2026';
+  const internalSecret = process.env.INTERNAL_DISPATCH_SECRET || cronSecret;
 
   // 1. Check custom headers
   const providedInternalSecret =
     req.headers.get('x-internal-secret') || req.headers.get('x-cron-secret');
-  if (providedInternalSecret && providedInternalSecret === internalSecret) {
+  if (
+    providedInternalSecret &&
+    internalSecret &&
+    timingSafeCompare(providedInternalSecret, internalSecret)
+  ) {
     return true;
   }
 
   // 2. Check Bearer Authorization header
   const authHeader = req.headers.get('authorization');
-  if (authHeader && cronSecret && authHeader === `Bearer ${cronSecret}`) {
-    return true;
+  if (authHeader && cronSecret && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7);
+    if (timingSafeCompare(token, cronSecret)) {
+      return true;
+    }
   }
 
   // 3. Check Session Cookie for Admin / Super Admin callers

@@ -1,13 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
 import { queryMailflareD1 } from '@/lib/mailbox/d1-client';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: auth.error || 'Unauthorized: Staff authentication required' },
+        { status: auth.status || 401 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const mailboxId = searchParams.get('mailbox_id') || '';
-    const staffUid = searchParams.get('staff_uid') || '';
+    const staffUid = searchParams.get('staff_uid') || auth.uid;
 
     const rows = await queryMailflareD1(
       `SELECT * FROM ruhmail_signatures WHERE mailbox_id = ? OR staff_uid = ?`,
@@ -26,10 +35,18 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: auth.error || 'Unauthorized: Staff authentication required' },
+        { status: auth.status || 401 }
+      );
+    }
+
     const body = await req.json();
     const {
       mailbox_id,
-      staff_uid,
+      staff_uid = auth.uid,
       name,
       html,
       is_default = false,

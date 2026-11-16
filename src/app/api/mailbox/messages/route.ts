@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
 import { queryMailflareD1 } from '@/lib/mailbox/d1-client';
 import { mapD1MessageToEmailMessage } from '@/lib/mailbox/formatters';
 import type { MailboxFolder } from '@/types/mailbox';
@@ -7,14 +8,74 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    // 1. Strict Staff Authentication
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: auth.error || 'Unauthorized: Staff authentication required' },
+        { status: auth.status || 401 }
+      );
+    }
+
+    const isSuperOrAdmin = auth.role === 'super_admin' || auth.role === 'admin';
     const { searchParams } = new URL(req.url);
     const folder = (searchParams.get('folder') || 'inbox') as MailboxFolder;
-    const mailbox = searchParams.get('mailbox') || 'shreya.maity';
+    let mailbox = searchParams.get('mailbox')?.trim() || '';
     const search = searchParams.get('search')?.trim() || '';
     const limit = Math.min(
       Math.max(parseInt(searchParams.get('limit') || '30', 10), 1),
       100
     );
+
+    // 2. Mailbox Access & Permission Check (RBAC)
+    if (mailbox === 'all') {
+      if (!isSuperOrAdmin) {
+        return NextResponse.json(
+          {
+            error:
+              "Forbidden: 'All Inboxes' access is restricted to administrators",
+          },
+          { status: 403 }
+        );
+      }
+    } else if (mailbox) {
+      // Validate requested mailbox for non-admin staff
+      if (!isSuperOrAdmin) {
+        const checkRows = await queryMailflareD1<{ id: string }>(
+          `SELECT m.id FROM ruhmail_mailboxes m
+           LEFT JOIN ruhmail_members mem ON mem.mailbox_id = m.id AND mem.staff_uid = ?
+           WHERE (LOWER(m.local_part) = LOWER(?) OR LOWER(m.id) = LOWER(?))
+             AND m.is_active = 1
+             AND (m.mailbox_type = 'shared' OR mem.staff_uid IS NOT NULL)
+           LIMIT 1;`,
+          [auth.uid, mailbox, mailbox]
+        );
+        if (!checkRows.length) {
+          return NextResponse.json(
+            {
+              error: `Forbidden: You do not have access to mailbox '${mailbox}'`,
+            },
+            { status: 403 }
+          );
+        }
+      }
+    } else {
+      // No mailbox specified — resolve primary assigned or shared mailbox for staff
+      if (isSuperOrAdmin) {
+        mailbox = 'admin';
+      } else {
+        const staffMailboxes = await queryMailflareD1<{ local_part: string }>(
+          `SELECT m.local_part FROM ruhmail_mailboxes m
+           LEFT JOIN ruhmail_members mem ON mem.mailbox_id = m.id AND mem.staff_uid = ?
+           WHERE m.is_active = 1
+             AND (mem.staff_uid = ? OR m.mailbox_type = 'shared')
+           ORDER BY CASE WHEN mem.staff_uid IS NOT NULL THEN 0 ELSE 1 END ASC
+           LIMIT 1;`,
+          [auth.uid, auth.uid]
+        );
+        mailbox = staffMailboxes[0]?.local_part || 'support';
+      }
+    }
 
     // Build SQL query based on folder
     const conditions: string[] = [];
@@ -22,7 +83,6 @@ export async function GET(req: NextRequest) {
 
     // Optional mailbox filter if mailbox ID or local_part is provided
     if (mailbox && mailbox !== 'all') {
-      // Find mailbox id if local part is provided
       conditions.push(
         `(mailbox_id IN (SELECT id FROM mailboxes WHERE local_part = ?) OR to_addr LIKE ? OR from_addr LIKE ?)`
       );

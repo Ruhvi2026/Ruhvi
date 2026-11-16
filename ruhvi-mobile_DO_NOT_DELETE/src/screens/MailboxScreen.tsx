@@ -22,6 +22,20 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getCurrentUserId, supabase } from '../lib/supabase';
 
 const API_BASE_URL = 'https://ruhvi.in';
+
+const getMailboxAuthHeaders = async (includeContentType = true): Promise<Record<string, string>> => {
+  const token = await AsyncStorage.getItem('ruhvi_mobile_jwt');
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (includeContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+};
 const STATUSBAR_HEIGHT = Platform.OS === 'android' ? (StatusBar.currentHeight || 28) : 0;
 
 interface EmailAddress {
@@ -245,9 +259,10 @@ export default function MailboxScreen({ navigation }: any) {
   const fetchMessages = useCallback(async (targetFolder: MailboxFolder, mailboxLocalPart: string = currentMailbox) => {
     try {
       setLoading(true);
+      const headers = await getMailboxAuthHeaders(false);
       const res = await fetch(
         `${API_BASE_URL}/api/mailbox/messages?folder=${targetFolder}&mailbox=${mailboxLocalPart}`,
-        { headers: { 'Accept': 'application/json' } }
+        { headers }
       );
       if (res.ok) {
         const data = await res.json();
@@ -284,9 +299,10 @@ export default function MailboxScreen({ navigation }: any) {
       setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, read: true } : m)));
       setUnreadCount(prev => Math.max(0, prev - 1));
       try {
+        const headers = await getMailboxAuthHeaders(true);
         await fetch(`${API_BASE_URL}/api/mailbox/messages/${msg.id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ read: true }),
         });
       } catch (_) {}
@@ -301,9 +317,10 @@ export default function MailboxScreen({ navigation }: any) {
     }
 
     try {
+      const headers = await getMailboxAuthHeaders(true);
       await fetch(`${API_BASE_URL}/api/mailbox/messages/${msg.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ starred: newStarred }),
       });
     } catch (_) {}
@@ -313,9 +330,10 @@ export default function MailboxScreen({ navigation }: any) {
     if (!selectedMessage) return;
     setLoadingSummary(true);
     try {
+      const headers = await getMailboxAuthHeaders(true);
       const res = await fetch(`${API_BASE_URL}/api/mailbox/ai/summary`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           subject: selectedMessage.subject,
           body: selectedMessage.bodyText || selectedMessage.snippet,
@@ -342,9 +360,10 @@ export default function MailboxScreen({ navigation }: any) {
   const handle1ClickReply = async (tone: 'professional' | 'quick' | 'clarify') => {
     if (!selectedMessage) return;
     try {
+      const headers = await getMailboxAuthHeaders(true);
       const res = await fetch(`${API_BASE_URL}/api/mailbox/ai/suggest-reply`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           subject: selectedMessage.subject,
           body: selectedMessage.bodyText || selectedMessage.snippet,
@@ -486,9 +505,10 @@ export default function MailboxScreen({ navigation }: any) {
     }
     setPolishingDraft(true);
     try {
+      const headers = await getMailboxAuthHeaders(true);
       const res = await fetch(`${API_BASE_URL}/api/mailbox/ai/suggest-reply`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           subject: composeSubject,
           body: composeBody,
@@ -521,9 +541,10 @@ export default function MailboxScreen({ navigation }: any) {
     }
     setSendingEmail(true);
     try {
+      const headers = await getMailboxAuthHeaders(true);
       const res = await fetch(`${API_BASE_URL}/api/mailbox/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           from: composeFrom,
           fromName: composeFromName,

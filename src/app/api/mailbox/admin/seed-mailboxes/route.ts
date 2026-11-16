@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
 import { queryMailflareD1 } from '@/lib/mailbox/d1-client';
 
 export const dynamic = 'force-dynamic';
@@ -165,6 +166,17 @@ VALUES
   ('mbx_sales', 'sales', 'Sales', 'shared')`;
 
 export async function GET() {
+  const auth = await requireAdmin();
+  if (!auth.ok || (auth.role !== 'super_admin' && auth.role !== 'admin')) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: 'Forbidden: Super Admin or Admin access required',
+      },
+      { status: 403 }
+    );
+  }
+
   const results: Array<{ table: string; success: boolean; error?: string }> =
     [];
 

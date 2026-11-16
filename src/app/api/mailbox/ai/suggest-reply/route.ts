@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { getEnvApiKey } from '@/lib/ai/keys';
 import type { AIReplySuggestion } from '@/types/mailbox';
@@ -7,6 +8,14 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: auth.error || 'Unauthorized: Staff authentication required' },
+        { status: auth.status || 401 }
+      );
+    }
+
     const { subject, body, from, tone = 'professional' } = await req.json();
 
     const apiKey = getEnvApiKey('gemini') || process.env.GEMINI_API_KEY;

@@ -21,5 +21,21 @@ When performing optimizations, code cleanups, or refactoring, you MUST adhere to
 - **Primary Knowledge Graph Pipeline**: Always use the project's native `.ua/` pipeline (`.ua/finalize-knowledge-graph.mjs`, `.ua/build-architecture-and-tour.mjs`) and `understand` skill suite (`understand-dashboard`, `understand-domain`, etc.) for analyzing Project Ruhvi's architecture, generating domain flows, and maintaining agent context.
 - **Graphify (`graphifyy`) Utility**: The Python CLI tool `graphifyy` (installed globally/environment) serves as an optional auxiliary utility. Use it for quick multi-format exports (D3 trees, GraphML, Obsidian notes, Neo4j Cypher) or when rapidly indexing external, non-JavaScript third-party codebases. Do not substitute `graphify` for the native `.ua` knowledge graph pipeline.
 
+# User Voice / Speech-to-Text Transliteration Rule
+
+The user frequently communicates using Bengali Voice-to-Text / Speech-to-Text (STT), which naturally generates phonetic transliterations and speech-recognition artifacts. Always intelligently interpret the user's intended technical concepts, commands, and keywords from context without questioning or pointing out obvious voice-typing typos. Common phonetic translations to handle automatically:
+- "রুমাল" / "রুমেল" / "রুহমেল" ➔ **RuhMail**
+- "ঘর ছেলে" / "ভার্সেল" ➔ **Vercel**
+- "ক্লাউড প্লেয়ার" / "ক্লাউড ক্লিয়ার" ➔ **Cloudflare**
+- "সুপাবেস" / "সুপাবেজ" ➔ **Supabase**
+- "ফায়ারবেস" ➔ **Firebase**
+- "জেমিনি" / "জেসমিন" ➔ **Gemini**
+- "রিসেন্ড" ➔ **Resend**
+- "ব্রেভো" ➔ **Brevo**
+- "টাক্স" / "টাস্ক" ➔ **Task**
+- "এডমিন" ➔ **Admin**
+- "ওয়ার্কার" / "ঘরকার" ➔ **Worker**
+
+
 
 

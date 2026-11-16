@@ -5,14 +5,22 @@ import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
 
-const RUHMAIL_SSO_SECRET =
-  process.env.RUHMAIL_SSO_SECRET ||
-  'ruhvi_sso_secret_73012e9170b1c74522222d12694ee063_2026';
+const RUHMAIL_SSO_SECRET = process.env.RUHMAIL_SSO_SECRET;
 const RUHMAIL_URL =
   process.env.NEXT_PUBLIC_RUHMAIL_URL || 'https://mail.ruhvi.in';
 
 export async function GET(request: NextRequest) {
   try {
+    if (!RUHMAIL_SSO_SECRET) {
+      console.error(
+        '[SSO Redirect Error] Missing RUHMAIL_SSO_SECRET in environment'
+      );
+      return NextResponse.json(
+        { error: 'Server misconfiguration: RUHMAIL_SSO_SECRET is not set' },
+        { status: 500 }
+      );
+    }
+
     const adminCheck = await requireAdmin();
     if (!adminCheck.ok || !adminCheck.uid) {
       const loginUrl = new URL('/admin/login', request.url);
@@ -118,6 +126,7 @@ export async function GET(request: NextRequest) {
       email: userEmail,
       name: fullName,
       role: userRole,
+      department: user?.department || 'staff',
       targetEmail,
       allowedEmails,
       exp: Math.floor(Date.now() / 1000) + 120, // 2-minute expiration
@@ -135,7 +144,12 @@ export async function GET(request: NextRequest) {
     ssoTargetUrl.searchParams.set('ticket', ticket);
 
     const redirectParam = request.nextUrl.searchParams.get('redirect');
-    if (redirectParam) {
+    // Ensure redirect is strictly a relative path on same-origin
+    if (
+      redirectParam &&
+      redirectParam.startsWith('/') &&
+      !redirectParam.startsWith('//')
+    ) {
       ssoTargetUrl.searchParams.set('redirect', redirectParam);
     }
 

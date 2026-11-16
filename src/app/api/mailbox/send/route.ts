@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
+import { getServiceClient } from '@/lib/supabase/service';
 import { EmailOrchestrator } from '@/lib/email-orchestrator/service';
 import { queryMailflareD1 } from '@/lib/mailbox/d1-client';
 import type { ComposeEmailPayload } from '@/types/mailbox';
@@ -7,6 +9,15 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    // 1. Strict Auth Guard
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: auth.error || 'Unauthorized: Staff authentication required' },
+        { status: auth.status || 401 }
+      );
+    }
+
     const payload: ComposeEmailPayload = await req.json();
 
     if (
@@ -25,12 +36,47 @@ export async function POST(req: NextRequest) {
       payload.fromName?.trim() || fromAddress.split('@')[0] || 'Ruhvi Team';
     const recipient = payload.to.trim();
 
-    // Staff audit identity
-    const sentBy = payload.sentBy || {};
-    const actorStaffName =
-      sentBy.staffName || sentBy.staffEmail || 'Unknown Staff';
-    const actorStaffEmail = sentBy.staffEmail || 'unknown@ruhvi.in';
-    const actorStaffUid = sentBy.staffUid || null;
+    // 2. Mailbox Permission Check (RBAC)
+    const isSuperOrAdmin = auth.role === 'super_admin' || auth.role === 'admin';
+    if (!isSuperOrAdmin) {
+      const fromLocal = fromAddress.split('@')[0].toLowerCase();
+      try {
+        const allowedRows = await queryMailflareD1<{ id: string }>(
+          `SELECT m.id FROM ruhmail_mailboxes m
+           LEFT JOIN ruhmail_members mem ON mem.mailbox_id = m.id AND mem.staff_uid = ?
+           WHERE LOWER(m.local_part) = ? AND m.is_active = 1
+             AND (m.mailbox_type = 'shared' OR mem.can_send = 1 OR mem.role = 'owner')
+           LIMIT 1;`,
+          [auth.uid, fromLocal]
+        );
+        if (!allowedRows.length) {
+          return NextResponse.json(
+            {
+              error: `Forbidden: You do not have permission to send from ${fromAddress}`,
+            },
+            { status: 403 }
+          );
+        }
+      } catch (err) {
+        console.error('[API /api/mailbox/send] Permission lookup error:', err);
+        return NextResponse.json(
+          { error: 'Failed to verify mailbox permissions' },
+          { status: 500 }
+        );
+      }
+    }
+
+    // 3. Authoritative Staff Audit Identity from users table (Client payload.sentBy is ignored)
+    const supabase = getServiceClient();
+    const { data: userProfile } = await supabase
+      .from('users')
+      .select('full_name, email')
+      .eq('id', auth.uid)
+      .maybeSingle();
+
+    const actorStaffName = userProfile?.full_name || 'Staff Member';
+    const actorStaffEmail = userProfile?.email || 'staff@ruhvi.in';
+    const actorStaffUid = auth.uid;
 
     const formattedHtml = `
       <div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1e293b;">
@@ -40,7 +86,7 @@ export async function POST(req: NextRequest) {
 
     // Audit and origin headers
     const auditHeaders: Record<string, string> = {
-      'X-Ruhvi-Sent-By': `${actorStaffName} <${actorStaffEmail}>${actorStaffUid ? ` (uid: ${actorStaffUid})` : ''}`,
+      'X-Ruhvi-Sent-By': `${actorStaffName} <${actorStaffEmail}> (uid: ${actorStaffUid})`,
       'X-Ruhvi-Mailbox': fromAddress,
     };
 

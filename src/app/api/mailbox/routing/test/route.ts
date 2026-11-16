@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
 import { processRoutingRules } from '@/lib/mailbox/routing-engine';
 import type { RuhMailRoutingRule } from '@/types/mailbox';
 
@@ -7,6 +8,14 @@ export const dynamic = 'force-dynamic';
 // POST /api/mailbox/routing/test (Simulate matching rules against an email)
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: auth.error || 'Unauthorized: Staff authentication required' },
+        { status: auth.status || 401 }
+      );
+    }
+
     const body = await req.json();
     const { rules = [], email } = body;
 
