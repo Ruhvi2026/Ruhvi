@@ -116,6 +116,7 @@
 | **sentry** | Sentry MCP server integration (`@sentry/mcp-server`) scoped to `ruhvi-jewels/javascript-nextjs` for inspecting errors & stack traces. | `.agents/mcp_config.json` |
 | **Meta Ads MCP Server** | Direct first-party Meta remote MCP server for AI Co-Founder live ROAS analytics, ad set management, and draft creative uploads under App ID `1516695129765369`. | `https://mcp.facebook.com/ads`, `.env.local` |
 | **Cloudflare MCP Server** | Official Cloudflare remote MCP server (Code Mode) providing AI assistants direct access to documentation, OpenAPI specs, and dynamic execution tools for managing DNS (`ruhvi.in`), Argo Tunnels (`ai.ruhvi.in`, `n8n.ruhvi.in`), and Workers across account `73012e9170b1c74522222d12694ee063`. | `https://mcp.cloudflare.com/mcp`, `.agents/mcp_config.json`, `.cursor/mcp.json`, `.env.local` |
+| **Kaggle MCP Server** | Official Kaggle remote MCP server providing 76 tools for competitions, datasets, notebook sessions, models, and benchmarks authenticated via Kaggle API Token. | `https://www.kaggle.com/mcp`, `.agents/mcp_config.json`, `~/.gemini/config/mcp_config.json`, `.env.local` |
 
 ---
 

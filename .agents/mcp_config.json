@@ -27,6 +27,13 @@
       "headers": {
         "Authorization": "Bearer <REPLACE_WITH_CLOUDFLARE_API_TOKEN>"
       }
+    },
+    "kaggle": {
+      "type": "http",
+      "url": "https://www.kaggle.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${KAGGLE_API_TOKEN}"
+      }
     }
   }
 }
