@@ -1,0 +1,255 @@
+# Technical Hardening Progress Ledger
+
+**Target repository:** `Ruhvi2026/Ruhvi`  
+**Active hardening branch:** `hardening/compatibility-first-2026-11`  
+**Baseline commit:** `1837f466a5e65b34aade9dc19f9b71a69ea7386b`  
+**Backup reference tag:** `backup/baseline-pre-hardening-1837f466`  
+**Node runtime:** `v24.22.1`  
+**npm version:** `11.19.1`  
+**Next.js runtime:** `15.5.27` (declared `^15.1.7` in `package.json`)  
+**Package manager:** `npm` (via `package-lock.json`)  
+**Date initiated:** 2026-11-20  
+
+---
+
+## Phase 0: Baseline & Environment Capture Summary
+
+### Environment & Safety Verification
+- Working tree state preserved; zero modifications made to application code in Phase 0.
+- Production is untouched; dedicated isolation branch `hardening/compatibility-first-2026-11` active.
+- Uncommitted developer configs (`.vscode/settings.json`, `pyrefly.toml`, `.agents/mcp_config.json`) preserved cleanly.
+- Database recovery procedure documented in `docs/DATABASE_BACKUP_AND_DISASTER_RECOVERY_RUNBOOK.md` verified. 131 sequential SQL migrations cataloged.
+
+### Baseline Verification Commands & Results
+
+| Check / Test Suite | Command | Exit Code | Result Summary | Status |
+|---|---|---|---|---|
+| ESLint | `npm run lint` | 0 | 0 errors, 3688 warnings across 2000+ files | PASS |
+| TypeScript Typecheck | `npm run typecheck` | 0 | 0 compilation errors (`tsc --noEmit`) | PASS |
+| Cloudflare Worker Types | `npx tsc -p cloudflare/cofounder-data-api/tsconfig.json` | 0 | 0 errors in Cloudflare worker TypeScript | PASS |
+| Cloudflare Worker Unit Tests | `npm --prefix cloudflare/cofounder-data-api test` | 0 | 1 test suite passed, 26/26 tests passed | PASS |
+| Jest Test Suites | `npm test` | 0 | 201 test suites passed, 1838/1838 unit & integration tests passed | PASS |
+| AI Workforce Benchmark Gate | `npm run ai:eval` | 0 | 33/33 scenarios passed (100% success rate) | PASS |
+| Secret Leakage Audit | `npm run security:scan` | 0 | 2291 files scanned; 0 exposed credentials | PASS |
+| Production Dependency Audit | `npm run audit:prod` | 1 | 20 vulnerabilities (1 critical, 9 high, 10 moderate) noted for Phase 10 | BASELINE RECORDED |
+| Production Build | `npm run build` | 0 | Compiled successfully, all route bundles generated | PASS |
+
+### Architectural Baseline Inventory
+
+- **Route Groups & Portals:**
+  - `(auth)`: Login, signup, password management, profile completion
+  - `(policies)`: Privacy, returns, shipping, warranty, terms
+  - `(public)`: Catalog, product details, cart, checkout, gift guide, size guide
+  - Dedicated subdomains resolved via `src/lib/middleware/resolve-host.ts`:
+    - `admin.ruhvi.in` (`/admin/*`)
+    - `operation.ruhvi.in` (`/operations/*`)
+    - `orders.ruhvi.in` (`/portal-orders/*`)
+    - `support.ruhvi.in` (`/support/*`)
+    - `marketing.ruhvi.in` (`/marketing/*`)
+    - `auth.ruhvi.in` (`/login`, `/signup`)
+    - `tech.ruhvi.in` (`/tech/*`)
+    - `co-founder.ruhvi.in` / `cofounder.ruhvi.in` (`/co-founder/*`)
+    - `accounts.ruhvi.in` (`/accounts/*`)
+- **Cron Endpoints (11 routes):**
+  - `/api/cron/ai-health`
+  - `/api/cron/automations`
+  - `/api/cron/cleanup-voice-notes`
+  - `/api/cron/co-founder/morning-briefing`
+  - `/api/cron/co-founder/proactive`
+  - `/api/cron/email-worker`
+  - `/api/cron/publish-blog`
+  - `/api/cron/rsi-reflection`
+  - `/api/cron/self-audit`
+  - `/api/cron/task-scheduler`
+  - `/api/cron/workforce-performance-audit`
+- **MCP Endpoints:**
+  - `/api/mcp`
+  - `/api/mcp/oauth/authorize`
+  - `/api/mcp/oauth/token`
+- **Co-Founder Autonomous Workforce (16 Registered Workers):**
+  1. `worker_analytics_performance`
+  2. `worker_marketing`
+  3. `worker_seo`
+  4. `worker_product`
+  5. `worker_competitor_research`
+  6. `worker_sales_conversion`
+  7. `worker_customer_support`
+  8. `worker_content_blog`
+  9. `worker_inventory`
+  10. `worker_review_feedback`
+  11. `worker_execution`
+  12. `worker_monitoring_verification`
+  13. `worker_orders_logistics`
+  14. `worker_accounts_tax`
+  15. `worker_performance_intelligence`
+  16. `worker_security_intelligence`
+- **Database Migrations:**
+  - 131 migrations in `supabase/migrations/` (`0001_phase0_foundation.sql` through `0131_staff_and_customer_separation.sql`)
+- **External Integration Boundaries:**
+  - Authentication: Firebase Authentication (Email/Password, Phone OTP, Google, Facebook, Custom JWT bridge)
+  - Primary Database: Supabase PostgreSQL (with RLS policies and server-side RPCs)
+  - Edge Storage / Backup / Memory: Cloudflare D1 (`cofounder-data-api`), Cloudflare R2
+  - Payments: PhonePe, Paytm, COD
+  - Logistics: Shiprocket
+  - Communications / Email: Resend, Brevo, Mailjet, WhatsApp
+  - Observability & Telemetry: Sentry, OpenTelemetry, PostHog
+
+---
+
+## Phase 1: Compatibility & Regression Safety Net Summary
+
+### Established Regression Suites & Verification Contracts
+1. **Critical Flow Regression Map:** Referenced authoritative matrix in `docs/CRITICAL_FLOW_REGRESSION_TEST_MAP.md` covering 14 canonical journeys across Guest, Customer, and Internal Staff/Admin personas.
+2. **Auth & Session Lifecycle Safety Net Test Suite:**
+   - Test File: `src/lib/auth/__tests__/session-lifecycle-contract.test.ts`
+   - Scenarios:
+     - `verifySessionToken`: Rejects null/empty/invalid/expired/tampered tokens; validates genuine HS256 JWT payloads signed with `SUPABASE_JWT_SECRET`.
+     - `session-expiry`: Validates daily 6:00 AM IST cutoff boundaries, positive duration math, pre/post 6 AM handling, and 60-second floor clamping.
+     - `buildScopesFromPermissions`: Validates wildcard `*` expansion across all modules, module wildcard `module.*` expansion, and read/write suffix mapping.
+   - Result: 15/15 tests passing.
+3. **Co-Founder & Worker Safety Net:**
+   - `src/lib/ai/co-founder/__tests__/phase5-tool-bridge.test.ts`: Tool permission assertions and dispatch.
+   - `src/lib/ai/co-founder/workers/__tests__/dispatcher.test.ts`: Routing and worker dispatch.
+   - `src/lib/ai/co-founder/workforce/__tests__/phase8-governance-and-reliability.test.ts`: Workforce governance and circuit breakers.
+   - `src/lib/ai/co-founder/rsi/__tests__/rsi-subsystem.test.ts`: RSI reflection and safety governance.
+   - Result: All passed in baseline (1,838 Jest tests + 33 Promptfoo AI scenarios).
+4. **Phase 1 Acceptance Gate:** **PASSED** (Repeatable safety net in place; no application behavior modified).
+
+---
+
+## Review Findings Tracking Ledger
+
+## [F-01] Privileged defaults in Co-Founder tool execution
+- Status: NOT STARTED
+- Severity: Critical
+- Evidence: `src/lib/ai/co-founder/tool-bridge.ts`, `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/mcp-auth.ts`
+- Reproduction: Inspect fallback `userScopes` and default `userRole: 'super_admin'` when callers invoke tools without verified context.
+- Baseline result: Identified in static review; to be verified in Phase 2.
+- Planned minimal change: Enforce fail-closed authorization check. Resolve identity and scopes strictly from server-verified session context; deny by default when unauthenticated or lacking scope.
+- Files changed: TBD
+- Compatibility contracts preserved: Legitimate admin tool workflows preserved via explicit authorization context.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-02] Hardcoded/demo-like data in live Co-Founder tool paths
+- Status: NOT STARTED
+- Severity: Critical
+- Evidence: `src/lib/ai/co-founder/tool-bridge.ts` (`get_active_quotations`, `get_accounts_summary`, `get_recent_gst_invoices`)
+- Reproduction: Verify whether live tool queries return fabricated records or limited unaggregated samples as production truths.
+- Baseline result: Identified in static review; to be verified in Phase 3.
+- Planned minimal change: Query authoritative database records with explicit date boundaries and statuses; return explicit `unavailable` or `insufficient_data` when data does not exist. Keep fixtures strictly in test/demo mode.
+- Files changed: TBD
+- Compatibility contracts preserved: Tool return shapes, UI consumers, voice summary consistency.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-03] Data-source failures may be reported as healthy/no activity
+- Status: NOT STARTED
+- Severity: High
+- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/workers/worker-12-monitoring.ts`
+- Reproduction: Inspect silent `catch` blocks in proactive signal and memory retrieval where errors fall back to empty/null and report "normal" or zero events.
+- Baseline result: Identified in static review; to be verified in Phase 4.
+- Planned minimal change: Introduce typed data source status (`healthy`, `unavailable`, `degraded`, `insufficient_data`, `cached`).
+- Files changed: TBD
+- Compatibility contracts preserved: Brain proactive brief, monitoring metrics, worker telemetry.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-04] Authentication session lifecycle needs proof, not a redesign
+- Status: NOT STARTED
+- Severity: Critical
+- Evidence: `src/services/authService.ts`, `src/app/api/auth/session/route.ts`, `src/app/api/auth/sync-token/route.ts`, `src/lib/auth/verify-session.ts`, `src/lib/supabase/client.ts`, `src/middleware.ts`
+- Reproduction: Trace session synchronization, custom JWT creation, refresh token placeholder, error propagation on partial failure.
+- Baseline result: Identified in static review; to be verified in Phase 5.
+- Planned minimal change: Add observable recovery for partial sync failures; prove and verify token renewal without changing login UI, Firebase provider setup, or subdomain cookies.
+- Files changed: TBD
+- Compatibility contracts preserved: All 5 login methods, cookies, MFA, staff IST expiry, Supabase RLS.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-05] Approval transitions and idempotency need atomicity review
+- Status: NOT STARTED
+- Severity: High
+- Evidence: `src/lib/ai/co-founder/approvals.ts`
+- Reproduction: Trace read-then-update transitions for pending approvals and evaluate potential race conditions under concurrent review/execution.
+- Baseline result: Identified in static review; to be verified in Phase 6.
+- Planned minimal change: Use database-level atomic conditional transitions (CAS or RPC) and deterministic idempotency hashes.
+- Files changed: TBD
+- Compatibility contracts preserved: Approval status schema, UI feedback, reviewer audit logging.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-06] Worker collaboration timeout/cancellation contract mismatch
+- Status: NOT STARTED
+- Severity: High
+- Evidence: `src/lib/ai/co-founder/workers/collaboration-gateway.ts`, `src/lib/ai/co-founder/workers/collaboration-types.ts`, `src/lib/ai/co-founder/workers/types.ts`
+- Reproduction: Evaluate `AbortSignal` propagation in `WorkerTaskInput` vs `parameters` and behavior on timeout.
+- Baseline result: Identified in static review; to be verified in Phase 7.
+- Planned minimal change: Propagate top-level `signal`, ensure cooperative cancellation, prevent post-timeout writes, ensure durable audit persistence.
+- Files changed: TBD
+- Compatibility contracts preserved: Worker interface, collaboration gateway API, delegation depth limits.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-07] Worker registry and Brain prompt count are inconsistent
+- Status: NOT STARTED
+- Severity: Medium/High
+- Evidence: `src/lib/ai/co-founder/workers/types.ts`, `src/lib/ai/co-founder/workers/registry.ts`, `src/lib/ai/co-founder/workers/index.ts`, `src/lib/ai/co-founder/brain.ts`
+- Reproduction: Compare 16 registered workers in registry vs 14 workers listed in static Brain system prompt.
+- Baseline result: Confirmed in Phase 0 inventory (16 registered in `WorkerRegistry`, 14 hardcoded in prompt text).
+- Planned minimal change: Derive prompt worker roster dynamically from authoritative `WorkerRegistry` definitions, preserving all 16 workers and aliases.
+- Files changed: TBD
+- Compatibility contracts preserved: All 16 worker IDs, aliases, dispatch routing.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-08] Memory ownership and source-of-truth policy
+- Status: NOT STARTED
+- Severity: Medium/High
+- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/memory.ts`, `src/lib/ai/co-founder/memory-engine.ts`, `src/lib/ai/co-founder/data-client.ts`, Cloudflare D1
+- Reproduction: Trace memory retrieval order and precedence when both Supabase memory and D1 instructions exist.
+- Baseline result: Identified in static review; to be verified in Phase 9.
+- Planned minimal change: Formalize canonical data ownership rules and deterministic precedence without moving E-commerce data from Supabase.
+- Files changed: TBD
+- Compatibility contracts preserved: Memory schemas, D1 API, fallback resilience.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
+
+## [F-09] CI does not currently run every available quality/security script
+- Status: NOT STARTED
+- Severity: Medium/High
+- Evidence: `.github/workflows/ci.yml`, `package.json`, `playwright.config.ts`, `package-lock.json`
+- Reproduction: Verify CI steps vs scripts in `package.json` (`security:scan`, `audit:prod`, `test:e2e:smoke`, `@next/bundle-analyzer` version alignment).
+- Baseline result: Verified in Phase 0: CI runs lint, typecheck, cloudflare worker tests, jest ci, ai:eval, and next build. Does not currently run security:scan or audit:prod in `ci.yml`.
+- Planned minimal change: Add quality gates to CI, align `@next/bundle-analyzer` to Next 15, ensure deterministic checks without broad unneeded package upgrades.
+- Files changed: TBD
+- Compatibility contracts preserved: Build pipeline, local development scripts, lockfile integrity.
+- Fix commit: TBD
+- Tests after fix: TBD
+- Regression tests: TBD
+- Remaining risk: TBD
+- Reviewer decision: PENDING
