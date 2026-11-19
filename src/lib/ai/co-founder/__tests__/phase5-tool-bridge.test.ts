@@ -180,10 +180,14 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
         }),
       });
 
-      const result = await executeCoFounderTool('web_search', {
-        query: 'fine jewellery trends India',
-        max_results: 3,
-      });
+      const result = await executeCoFounderTool(
+        'web_search',
+        {
+          query: 'fine jewellery trends India',
+          max_results: 3,
+        },
+        ['mcp_tools:read']
+      );
 
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();
@@ -195,7 +199,9 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
     });
 
     it('requires query argument and fails gracefully if missing', async () => {
-      const result = await executeCoFounderTool('web_search', {});
+      const result = await executeCoFounderTool('web_search', {}, [
+        'mcp_tools:read',
+      ]);
       expect(result.success).toBe(false);
       expect(result.error).toContain('query is required');
     });
@@ -205,9 +211,13 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
       delete process.env.TAVILY_API_KEY;
       delete process.env.EXA_API_KEY;
 
-      const result = await executeCoFounderTool('web_search', {
-        query: 'hallmarking regulation update',
-      });
+      const result = await executeCoFounderTool(
+        'web_search',
+        {
+          query: 'hallmarking regulation update',
+        },
+        ['mcp_tools:read']
+      );
 
       expect(result.success).toBe(false);
       expect(result.data.sourceMode).toBe('unavailable');
@@ -229,9 +239,13 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
         }),
       });
 
-      const result = await executeCoFounderTool('read_webpage', {
-        url: 'https://example.com/bis-rules',
-      });
+      const result = await executeCoFounderTool(
+        'read_webpage',
+        {
+          url: 'https://example.com/bis-rules',
+        },
+        ['mcp_tools:read']
+      );
 
       expect(result.success).toBe(true);
       expect(result.data.markdown).toContain(
@@ -242,25 +256,35 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
     });
 
     it('blocks SSRF attempt to internal cloud metadata IP', async () => {
-      const result = await executeCoFounderTool('read_webpage', {
-        url: 'http://169.254.169.254/latest/meta-data',
-      });
+      const result = await executeCoFounderTool(
+        'read_webpage',
+        {
+          url: 'http://169.254.169.254/latest/meta-data',
+        },
+        ['mcp_tools:read']
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/blocked|invalid|restricted|SSRF/i);
     });
 
     it('blocks SSRF attempt to localhost', async () => {
-      const result = await executeCoFounderTool('read_webpage', {
-        url: 'http://localhost:3000/admin/secrets',
-      });
+      const result = await executeCoFounderTool(
+        'read_webpage',
+        {
+          url: 'http://localhost:3000/admin/secrets',
+        },
+        ['mcp_tools:read']
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/blocked|invalid|restricted|SSRF/i);
     });
 
     it('requires url argument and fails if missing', async () => {
-      const result = await executeCoFounderTool('read_webpage', {});
+      const result = await executeCoFounderTool('read_webpage', {}, [
+        'mcp_tools:read',
+      ]);
       expect(result.success).toBe(false);
       expect(result.error).toContain('url is required');
     });
@@ -292,10 +316,14 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
         }),
       });
 
-      const result = await executeCoFounderTool('research_topic', {
-        topic: 'consumer demand for 22K anti-tarnish jewellery',
-        max_sources: 2,
-      });
+      const result = await executeCoFounderTool(
+        'research_topic',
+        {
+          topic: 'consumer demand for 22K anti-tarnish jewellery',
+          max_sources: 2,
+        },
+        ['mcp_tools:read']
+      );
 
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();
@@ -308,7 +336,9 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
     });
 
     it('requires topic argument and fails if missing', async () => {
-      const result = await executeCoFounderTool('research_topic', {});
+      const result = await executeCoFounderTool('research_topic', {}, [
+        'mcp_tools:read',
+      ]);
       expect(result.success).toBe(false);
       expect(result.error).toContain('topic is required');
     });
@@ -318,7 +348,8 @@ describe('Phase 5: Connect Research Gateway to Co-Founder Tool Bridge', () => {
     it('returns operational health and circuit breaker status for all providers', async () => {
       const result = await executeCoFounderTool(
         'get_research_provider_health',
-        {}
+        {},
+        ['mcp_tools:read']
       );
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();

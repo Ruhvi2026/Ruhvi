@@ -272,9 +272,13 @@ describe('Phase 6: Controlled Agent Reach Adapter & Public Discussion Search', (
     });
 
     it('requires keywords parameter and fails if missing', async () => {
-      const res = await executeCoFounderTool('search_public_discussions', {
-        platform: 'reddit',
-      });
+      const res = await executeCoFounderTool(
+        'search_public_discussions',
+        {
+          platform: 'reddit',
+        },
+        ['mcp_tools:read']
+      );
       expect(res.success).toBe(false);
       expect(res.error).toContain('keywords are required');
     });
@@ -304,11 +308,15 @@ describe('Phase 6: Controlled Agent Reach Adapter & Public Discussion Search', (
         json: async () => mockPayload,
       });
 
-      const res = await executeCoFounderTool('search_public_discussions', {
-        platform: 'reddit',
-        keywords: 'anti tarnish jewellery',
-        max_results: 2,
-      });
+      const res = await executeCoFounderTool(
+        'search_public_discussions',
+        {
+          platform: 'reddit',
+          keywords: 'anti tarnish jewellery',
+          max_results: 2,
+        },
+        ['mcp_tools:read']
+      );
 
       expect(res.data).toBeDefined();
       expect(res.data.platform).toBe('reddit');

@@ -76,25 +76,11 @@ export interface ToolExecutionResult {
 async function executeCoFounderToolInternal(
   toolName: string,
   args: Record<string, any> = {},
-  userScopes: string[] = [
-    'admin:full',
-    'mcp_tools:read',
-    'mcp_tools:write',
-    'analytics:read',
-    'analytics:write',
-    'products:read',
-    'products:write',
-    'inventory:read',
-    'inventory:write',
-    'orders:read',
-    'customer:read',
-    'support_ticket:read',
-    'support_ticket:write',
-    'coupons:read',
-  ]
+  userScopes: string[] = []
 ): Promise<ToolExecutionResult> {
-  // 1. Authorize tool execution using the existing permission matrix
-  const permissionError = assertToolPermission(userScopes, toolName);
+  // 1. Authorize tool execution using the existing permission matrix (fail-closed if scopes are missing or insufficient)
+  const effectiveScopes = Array.isArray(userScopes) ? userScopes : [];
+  const permissionError = assertToolPermission(effectiveScopes, toolName);
   if (permissionError) {
     return {
       toolName,
@@ -2076,21 +2062,7 @@ async function executeCoFounderToolInternal(
 export async function executeCoFounderTool(
   toolName: string,
   args: Record<string, any> = {},
-  userScopes: string[] = [
-    'admin:full',
-    'mcp_tools:read',
-    'mcp_tools:write',
-    'analytics:read',
-    'analytics:write',
-    'products:read',
-    'products:write',
-    'inventory:read',
-    'inventory:write',
-    'orders:read',
-    'customer:read',
-    'support_ticket:read',
-    'coupons:read',
-  ]
+  userScopes: string[] = []
 ): Promise<ToolExecutionResult> {
   const startTime = Date.now();
 

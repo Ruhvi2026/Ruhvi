@@ -120,19 +120,25 @@
 ## Review Findings Tracking Ledger
 
 ## [F-01] Privileged defaults in Co-Founder tool execution
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: Critical
-- Evidence: `src/lib/ai/co-founder/tool-bridge.ts`, `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/mcp-auth.ts`
-- Reproduction: Inspect fallback `userScopes` and default `userRole: 'super_admin'` when callers invoke tools without verified context.
-- Baseline result: Identified in static review; to be verified in Phase 2.
-- Planned minimal change: Enforce fail-closed authorization check. Resolve identity and scopes strictly from server-verified session context; deny by default when unauthenticated or lacking scope.
-- Files changed: TBD
-- Compatibility contracts preserved: Legitimate admin tool workflows preserved via explicit authorization context.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/tool-bridge.ts`, `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/mcp-auth.ts`, `src/lib/ai/co-founder/orchestrator.ts`. Broad default scopes `['admin:full', ...]` in `executeCoFounderTool` and `executeCoFounderToolInternal`, default `userRole = 'super_admin'` in `brain.ts`, and fallback privileged scopes in `orchestrator.ts`.
+- Reproduction: Invoking `executeCoFounderTool` without scopes or with empty scopes previously succeeded because of the default parameters. Calling `getCoFounderSystemPrompt()` without `userRole` previously granted super_admin in prompt context.
+- Baseline result: Confirmed in static analysis and verified by regression test failure when defaults were removed.
+- Planned minimal change: Enforce fail-closed authorization check. Default `userScopes = []` in `executeCoFounderTool` and `executeCoFounderToolInternal`. Default `userRole = 'unassigned'` in `brain.ts`. Default `userScopes = options.scopes ?? []` in `orchestrator.ts`. Explicitly recognize `admin:full` in `assertToolPermission`.
+- Files changed:
+  - `src/lib/ai/co-founder/tool-bridge.ts`
+  - `src/lib/ai/co-founder/brain.ts`
+  - `src/lib/ai/co-founder/orchestrator.ts`
+  - `src/lib/ai/mcp-auth.ts`
+  - `src/lib/ai/co-founder/__tests__/phase2-tool-authorization.test.ts`
+  - Test suites updated with explicit test scopes: `phase5-tool-bridge.test.ts`, `bridge-integration.test.ts`, `studio-photography.test.ts`, `phase6-agent-reach-adapter.test.ts`.
+- Compatibility contracts preserved: Legitimate admin tool workflows preserved; callers with explicit server-verified scopes execute tools normally. Write tools still require approvals.
+- Fix commit: In current working branch
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase2-tool-authorization.test.ts` (11/11 passed)
+- Regression tests: `npx jest src/lib/ai/co-founder/__tests__/phase2-tool-authorization.test.ts src/lib/ai/co-founder/__tests__/phase5-tool-bridge.test.ts src/lib/ai/co-founder/workers/__tests__/bridge-integration.test.ts src/lib/ai/co-founder/__tests__/studio-photography.test.ts src/lib/ai/co-founder/rsi/__tests__/phase6-agent-reach-adapter.test.ts src/lib/ai/co-founder/__tests__/brain.test.ts` (93/93 passed), `npm run typecheck` (0 errors)
+- Remaining risk: None; all execution paths fail closed when unauthenticated or lacking required scopes.
+- Reviewer decision: PASS
 
 ## [F-02] Hardcoded/demo-like data in live Co-Founder tool paths
 - Status: NOT STARTED

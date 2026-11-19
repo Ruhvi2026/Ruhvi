@@ -484,7 +484,8 @@ describe('tool-bridge: generate_product_studio_photos', () => {
         product_name: 'Filigree Necklace',
         category_hint: 'necklace',
         upload_to_cloudinary: false,
-      }
+      },
+      ['products:write']
     );
 
     expect(result.toolName).toBe('generate_product_studio_photos');
@@ -499,7 +500,8 @@ describe('tool-bridge: generate_product_studio_photos', () => {
       'generate_product_studio_photos',
       {
         product_name: 'Missing Image Product',
-      }
+      },
+      ['products:write']
     );
 
     expect(result.toolName).toBe('generate_product_studio_photos');

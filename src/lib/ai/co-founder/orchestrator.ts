@@ -346,19 +346,7 @@ export async function runOpenAICompatibleAgentLoop(
 
   const modelName = options.modelName || defaultModel;
   const maxIterations = Math.min(Math.max(options.maxIterations || 8, 1), 12);
-  const userScopes = options.scopes || [
-    'admin:full',
-    'mcp_tools:read',
-    'mcp_tools:write',
-    'analytics:read',
-    'analytics:write',
-    'products:read',
-    'inventory:read',
-    'orders:read',
-    'customer:read',
-    'support_ticket:read',
-    'coupons:read',
-  ];
+  const userScopes = options.scopes ?? [];
 
   const tools = formatOpenAITools(
     options.customTools || CO_FOUNDER_TOOL_DECLARATIONS
@@ -623,19 +611,7 @@ export async function runGeminiAgentLoop(
   ).trim();
 
   const maxIterations = Math.min(Math.max(options.maxIterations || 8, 1), 12);
-  const userScopes = options.scopes || [
-    'admin:full',
-    'mcp_tools:read',
-    'mcp_tools:write',
-    'analytics:read',
-    'analytics:write',
-    'products:read',
-    'inventory:read',
-    'orders:read',
-    'customer:read',
-    'support_ticket:read',
-    'coupons:read',
-  ];
+  const userScopes = options.scopes ?? [];
 
   const resolveGeminiModel = (m?: string): string => {
     if (!m) return 'gemini-3.5-flash';

@@ -35,7 +35,7 @@ export async function getCoFounderSystemPrompt(
   options: CoFounderContextOptions = {}
 ): Promise<string> {
   const userName = options.adminName || 'Founder';
-  const userRole = options.userRole || 'super_admin';
+  const userRole = options.userRole || 'unassigned';
   const channel = options.channel || 'voice';
 
   // 1. Fetch live database snapshot (Data Freshness guarantee)

@@ -119,8 +119,14 @@ jest.mock('@/lib/ai/co-founder/memory-engine', () => ({
 import { executeCoFounderTool } from '@/lib/ai/co-founder/tool-bridge';
 
 describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
+  const authorizedScopes = ['admin:full'];
+
   it('successfully invokes get_worker_statuses tool through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('get_worker_statuses', {});
+    const res = await executeCoFounderTool(
+      'get_worker_statuses',
+      {},
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.totalWorkers).toBe(16);
@@ -128,10 +134,14 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully dispatches a task to worker via dispatch_worker_task tool', async () => {
-    const res = await executeCoFounderTool('dispatch_worker_task', {
-      worker_id: 'auto',
-      task: 'Analyze revenue metrics and conversion health for 30d',
-    });
+    const res = await executeCoFounderTool(
+      'dispatch_worker_task',
+      {
+        worker_id: 'auto',
+        task: 'Analyze revenue metrics and conversion health for 30d',
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.workerId).toBe('worker_analytics_performance');
@@ -140,9 +150,13 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes execute_multi_worker_plan tool through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('execute_multi_worker_plan', {
-      goal: 'Run a full store growth audit and inspect metrics',
-    });
+    const res = await executeCoFounderTool(
+      'execute_multi_worker_plan',
+      {
+        goal: 'Run a full store growth audit and inspect metrics',
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.intent).toBe('GROWTH_AUDIT');
@@ -151,9 +165,13 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes get_product_velocity through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('get_product_velocity', {
-      product_id_or_sku: 'SKU-001',
-    });
+    const res = await executeCoFounderTool(
+      'get_product_velocity',
+      {
+        product_id_or_sku: 'SKU-001',
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.sku).toBe('SKU-001');
@@ -162,9 +180,13 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes get_days_of_inventory through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('get_days_of_inventory', {
-      product_id_or_sku: 'SKU-001',
-    });
+    const res = await executeCoFounderTool(
+      'get_days_of_inventory',
+      {
+        product_id_or_sku: 'SKU-001',
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.daysOfInventory).toBe(15);
@@ -174,9 +196,13 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes get_category_margin_breakdown through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('get_category_margin_breakdown', {
-      timeframe_days: 30,
-    });
+    const res = await executeCoFounderTool(
+      'get_category_margin_breakdown',
+      {
+        timeframe_days: 30,
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.blendedGrossMarginPercent).toBe(62.5);
@@ -184,9 +210,13 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes get_restock_recommendations through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('get_restock_recommendations', {
-      urgency_tier: 'CRITICAL',
-    });
+    const res = await executeCoFounderTool(
+      'get_restock_recommendations',
+      {
+        urgency_tier: 'CRITICAL',
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.restockRecommendedCount).toBe(3);
@@ -194,9 +224,13 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes search_co_founder_memory through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('search_co_founder_memory', {
-      query: 'What is our primary shipping carrier?',
-    });
+    const res = await executeCoFounderTool(
+      'search_co_founder_memory',
+      {
+        query: 'What is our primary shipping carrier?',
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data).toHaveLength(1);
@@ -206,12 +240,16 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes store_co_founder_memory through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('store_co_founder_memory', {
-      key: 'choker_buffer_stock',
-      value: 'Keep minimum 15 choker units in buffer',
-      taxonomy_layer: 'operational_rule',
-      importance: 5,
-    });
+    const res = await executeCoFounderTool(
+      'store_co_founder_memory',
+      {
+        key: 'choker_buffer_stock',
+        value: 'Keep minimum 15 choker units in buffer',
+        taxonomy_layer: 'operational_rule',
+        importance: 5,
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.memoryId).toBe('mem_new_123');
@@ -224,15 +262,19 @@ describe('AI Co-Founder Tool Bridge: Worker Integration', () => {
   });
 
   it('successfully executes extract_session_learnings through executeCoFounderTool', async () => {
-    const res = await executeCoFounderTool('extract_session_learnings', {
-      messages: [
-        {
-          role: 'user',
-          content: 'Always keep 10 units in stock for choker collections.',
-        },
-      ],
-      persist_to_memory: true,
-    });
+    const res = await executeCoFounderTool(
+      'extract_session_learnings',
+      {
+        messages: [
+          {
+            role: 'user',
+            content: 'Always keep 10 units in stock for choker collections.',
+          },
+        ],
+        persist_to_memory: true,
+      },
+      authorizedScopes
+    );
 
     expect(res.success).toBe(true);
     expect(res.data.extractedCount).toBe(1);

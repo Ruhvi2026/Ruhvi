@@ -390,6 +390,13 @@ export function assertToolPermission(
       error: `Tool ${toolName} is not mapped in the permission matrix.`,
     };
   }
+  if (
+    grantedScopes.includes('admin:full') ||
+    grantedScopes.includes('*') ||
+    grantedScopes.includes('*:*')
+  ) {
+    return null;
+  }
   if (!hasPermission(grantedScopes, req.module as any, req.action as any)) {
     return {
       error: `Forbidden: Token lacks ${req.action} permission for module ${req.module}`,
