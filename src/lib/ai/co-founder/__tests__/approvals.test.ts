@@ -88,14 +88,36 @@ jest.mock('@/lib/supabase/service', () => ({
               }),
             };
           }),
-          update: jest.fn((fields: any) => ({
-            eq: (col: string, val: any) => {
-              mockApprovalsTable.forEach((a) => {
-                if (a[col] === val) Object.assign(a, fields);
-              });
-              return Promise.resolve({ data: null, error: null });
-            },
-          })),
+          update: jest.fn((fields: any) => {
+            const updateFilters: Record<string, any> = {};
+            const updateBuilder: any = {
+              eq: jest.fn((col: string, val: any) => {
+                updateFilters[col] = val;
+                return updateBuilder;
+              }),
+              gt: jest.fn((col: string, val: any) => {
+                updateFilters[`${col}_gt`] = val;
+                return updateBuilder;
+              }),
+              select: jest.fn(() => updateBuilder),
+              then: jest.fn((resolve: any) => {
+                const matched = mockApprovalsTable.filter((a) => {
+                  for (const [k, v] of Object.entries(updateFilters)) {
+                    if (k.endsWith('_gt')) {
+                      const prop = k.replace('_gt', '');
+                      if (new Date(a[prop]) <= new Date(v)) return false;
+                    } else if (a[k] !== v) {
+                      return false;
+                    }
+                  }
+                  return true;
+                });
+                matched.forEach((a) => Object.assign(a, fields));
+                return resolve({ data: matched, error: null });
+              }),
+            };
+            return updateBuilder;
+          }),
           then: jest.fn(function (this: any, resolve: any) {
             const res = mockApprovalsTable.filter((a) => {
               if (this._filters?.status && a.status !== this._filters.status)

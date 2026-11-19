@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { createHash } from 'crypto';
 import { getServiceClient } from '@/lib/supabase/service';
 import { logAuditEvent } from '@/lib/audit';
 
@@ -110,6 +111,35 @@ export async function createRecommendation(
 }
 
 /**
+ * Recursively sort object keys for deterministic canonical hashing.
+ */
+export function canonicalizePayload(obj: any): any {
+  if (obj === null || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(canonicalizePayload);
+  return Object.keys(obj)
+    .sort()
+    .reduce((result: Record<string, any>, key: string) => {
+      result[key] = canonicalizePayload(obj[key]);
+      return result;
+    }, {});
+}
+
+/**
+ * Generate a deterministic SHA-256 idempotency key that prevents sensitive data leakage.
+ */
+export function generateApprovalIdempotencyKey(
+  actionType: string,
+  payload: Record<string, any>
+): string {
+  const canonicalJson = JSON.stringify(canonicalizePayload(payload));
+  const digest = createHash('sha256')
+    .update(canonicalJson)
+    .digest('hex')
+    .slice(0, 32);
+  return `${actionType}:${digest}`;
+}
+
+/**
  * Create a formal Approval Request for high-impact actions.
  */
 export async function createApprovalRequest(params: {
@@ -129,9 +159,11 @@ export async function createApprovalRequest(params: {
     Date.now() + expirationHours * 60 * 60 * 1000
   ).toISOString();
 
-  // Deterministic idempotency key: actionType + JSON payload hash/string
-  const payloadHash = JSON.stringify(params.actionPayload);
-  const idempotencyKey = `${params.actionType}:${payloadHash}`;
+  // Deterministic canonical idempotency key using SHA-256 (prevents sensitive raw payload leakage)
+  const idempotencyKey = generateApprovalIdempotencyKey(
+    params.actionType,
+    params.actionPayload
+  );
 
   try {
     // Check if an identical active pending approval already exists
@@ -174,6 +206,10 @@ export async function createApprovalRequest(params: {
 
 /**
  * Transition Approval state with explicit user consent and audit logging.
+ *
+ * Enforces atomic Compare-And-Swap (CAS) state transitions:
+ * Only transitions if the record is currently in 'pending' status and has not expired.
+ * Concurrent requests racing on the same approval will safely yield a conflict on all but one.
  */
 export async function reviewApproval(params: {
   approvalId: string;
@@ -184,69 +220,92 @@ export async function reviewApproval(params: {
 }): Promise<{ success: boolean; status?: ApprovalStatus; error?: string }> {
   const supabase = getServiceClient();
 
+  // 1. Validate reviewer authority
+  if (
+    params.reviewerRole &&
+    !['super_admin', 'admin', 'founder'].includes(
+      params.reviewerRole.toLowerCase()
+    )
+  ) {
+    return {
+      success: false,
+      error: `Unauthorized: Role '${params.reviewerRole}' is not authorized to review approvals.`,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const newStatus: ApprovalStatus =
+    params.decision === 'approved'
+      ? 'approved'
+      : params.decision === 'rejected'
+        ? 'rejected'
+        : 'revoked';
+
   try {
-    // 1. Fetch current approval record
-    const { data: approval, error: fetchErr } = await supabase
-      .from('co_founder_approvals')
-      .select('*')
-      .eq('id', params.approvalId)
-      .single();
-
-    if (fetchErr || !approval) {
-      return { success: false, error: 'Approval record not found' };
-    }
-
-    // 2. Validate current state: only pending can be transitioned
-    if (approval.status !== 'pending') {
-      return {
-        success: false,
-        error: `Cannot ${params.decision} approval with status '${approval.status}'.`,
-      };
-    }
-
-    // 3. Expiration Check (Phase 13)
-    if (new Date(approval.expires_at) <= new Date()) {
-      await supabase
-        .from('co_founder_approvals')
-        .update({ status: 'expired', updated_at: new Date().toISOString() })
-        .eq('id', params.approvalId);
-
-      return {
-        success: false,
-        status: 'expired',
-        error: 'This approval request has expired and cannot be processed.',
-      };
-    }
-
-    // 4. Update status
-    const newStatus: ApprovalStatus =
-      params.decision === 'approved'
-        ? 'approved'
-        : params.decision === 'rejected'
-          ? 'rejected'
-          : 'revoked';
-
-    const { error: updateErr } = await supabase
+    // 2. Database-atomic conditional transition (CAS):
+    // Atomically transition from 'pending' to target state only if not expired
+    const { data: updatedRows, error: updateErr } = await supabase
       .from('co_founder_approvals')
       .update({
         status: newStatus,
         reviewed_by: params.reviewedBy,
-        reviewed_at: new Date().toISOString(),
+        reviewed_at: nowIso,
         rejection_reason: params.rejectionReason || null,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
-      .eq('id', params.approvalId);
+      .eq('id', params.approvalId)
+      .eq('status', 'pending')
+      .gt('expires_at', nowIso)
+      .select('id, status, action_type');
 
     if (updateErr) throw updateErr;
 
-    // 5. Audit Logging (Phase 20)
+    // 3. Conflict / Expiration Resolution: If 0 rows were updated, determine why
+    if (!updatedRows || updatedRows.length === 0) {
+      const { data: current, error: fetchErr } = await supabase
+        .from('co_founder_approvals')
+        .select('*')
+        .eq('id', params.approvalId)
+        .maybeSingle();
+
+      if (fetchErr || !current) {
+        return { success: false, error: 'Approval record not found' };
+      }
+
+      // Check if it was rejected due to expiration
+      if (new Date(current.expires_at) <= new Date()) {
+        if (current.status === 'pending') {
+          await supabase
+            .from('co_founder_approvals')
+            .update({ status: 'expired', updated_at: nowIso })
+            .eq('id', params.approvalId)
+            .eq('status', 'pending');
+        }
+        return {
+          success: false,
+          status: 'expired',
+          error: 'This approval request has expired and cannot be processed.',
+        };
+      }
+
+      // Record was already reviewed or transitioned concurrently
+      return {
+        success: false,
+        status: current.status as ApprovalStatus,
+        error: `Cannot ${params.decision} approval with status '${current.status}'. Conflict: Approval request was already processed.`,
+      };
+    }
+
+    const updated = updatedRows[0];
+
+    // 4. Audit Logging (Phase 20)
     await logAuditEvent({
       portal: 'admin',
       action: `co_founder_approval_${newStatus}`,
       entityType: 'co_founder_approval',
       entityId: params.approvalId,
       changes: {
-        actionType: approval.action_type,
+        actionType: updated.action_type,
         decision: newStatus,
         reviewedBy: params.reviewedBy,
         rejectionReason: params.rejectionReason,

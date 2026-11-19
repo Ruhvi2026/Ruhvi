@@ -37,14 +37,26 @@ jest.mock('@/lib/supabase/service', () => ({
             });
           }),
           update: jest.fn(function (this: any, fields: any) {
-            return {
+            const filters: Record<string, any> = {};
+            const builder: any = {
               eq: (col: string, val: any) => {
+                filters[col] = val;
+                return builder;
+              },
+              then: (resolve: any, reject?: any) => {
                 mockApprovals.forEach((a) => {
-                  if (a[col] === val) Object.assign(a, fields);
+                  const match = Object.entries(filters).every(
+                    ([k, v]) => a[k] === v
+                  );
+                  if (match) Object.assign(a, fields);
                 });
-                return Promise.resolve({ data: null, error: null });
+                return Promise.resolve({ data: null, error: null }).then(
+                  resolve,
+                  reject
+                );
               },
             };
+            return builder;
           }),
         };
       }

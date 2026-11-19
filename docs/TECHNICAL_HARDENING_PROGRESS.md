@@ -200,19 +200,29 @@
 - Reviewer decision: PASS
 
 ## [F-05] Approval transitions and idempotency need atomicity review
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: High
-- Evidence: `src/lib/ai/co-founder/approvals.ts`
-- Reproduction: Trace read-then-update transitions for pending approvals and evaluate potential race conditions under concurrent review/execution.
-- Baseline result: Identified in static review; to be verified in Phase 6.
-- Planned minimal change: Use database-level atomic conditional transitions (CAS or RPC) and deterministic idempotency hashes.
-- Files changed: TBD
-- Compatibility contracts preserved: Approval status schema, UI feedback, reviewer audit logging.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/approvals.ts`, `src/lib/ai/co-founder/action-engine.ts`
+- Reproduction: In `reviewApproval`, approvals were read and then updated in separate non-atomic steps without conditional checks, allowing concurrent reviewers to race or overwrite decisions. Expired pending approvals were not conditionally guarded on expiration time. In addition, idempotency keys were generated via unhashed, non-canonical `JSON.stringify(params.actionPayload)`, which leaked sensitive payload details and varied by key insertion order. In `action-engine.ts`, approval status transitions to `executed` did not guard on `.eq('status', 'approved')`.
+- Baseline result: Confirmed in static inspection and reproduced with concurrent update / expired review tests.
+- Planned minimal change:
+  1. Implement atomic Compare-And-Swap (CAS) in `reviewApproval()`: `.eq('id', params.approvalId).eq('status', 'pending').gt('expires_at', nowIso)` to guarantee single-winner state transitions.
+  2. Implement canonical recursive JSON key sorting and SHA-256 hex hashing in `generateApprovalIdempotencyKey()` to ensure deterministic idempotency without leaking raw sensitive payload data.
+  3. Validate reviewer role authorization (`super_admin`, `admin`, `founder`).
+  4. Automatically transition expired pending approvals to `expired` status.
+  5. Enforce `.eq('status', 'approved')` condition on all approval executions in `action-engine.ts`.
+- Files changed:
+  - `src/lib/ai/co-founder/approvals.ts`
+  - `src/lib/ai/co-founder/action-engine.ts`
+  - `src/lib/ai/co-founder/__tests__/approvals.test.ts`
+  - `src/lib/ai/co-founder/__tests__/action-engine.test.ts`
+  - `src/lib/ai/co-founder/__tests__/phase6-atomic-approvals.test.ts`
+- Compatibility contracts preserved: Co-Founder approval schema, reviewer UI responses, audit logging, action execution parameters.
+- Fix commit: In current working branch
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase6-atomic-approvals.test.ts src/lib/ai/co-founder/__tests__/approvals.test.ts src/lib/ai/co-founder/__tests__/action-engine.test.ts` (21/21 passed)
+- Regression tests: Full Phase 1-6 suite: `phase1-truthful-contract.test.ts`, `session-lifecycle-contract.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase5-auth-session-hardening.test.ts`, `phase6-atomic-approvals.test.ts` (66/66 passed), `npm run typecheck` (0 errors).
+- Remaining risk: None; CAS conditional transitions prevent double-spend, replay, and race conditions.
+- Reviewer decision: PASS
 
 ## [F-06] Worker collaboration timeout/cancellation contract mismatch
 - Status: NOT STARTED

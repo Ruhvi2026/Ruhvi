@@ -296,7 +296,8 @@ async function executeApprovedBusinessActionInternal(
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id);
+            .eq('id', approvalRecord.id)
+            .eq('status', 'approved');
         }
 
         await logAuditEvent({
@@ -367,7 +368,8 @@ async function executeApprovedBusinessActionInternal(
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id);
+            .eq('id', approvalRecord.id)
+            .eq('status', 'approved');
         }
 
         await logAuditEvent({
@@ -427,7 +429,8 @@ async function executeApprovedBusinessActionInternal(
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id);
+            .eq('id', approvalRecord.id)
+            .eq('status', 'approved');
         }
 
         await logAuditEvent({
@@ -482,7 +485,8 @@ async function executeApprovedBusinessActionInternal(
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id);
+            .eq('id', approvalRecord.id)
+            .eq('status', 'approved');
         }
 
         await logAuditEvent({
@@ -546,7 +550,8 @@ async function executeApprovedBusinessActionInternal(
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id);
+            .eq('id', approvalRecord.id)
+            .eq('status', 'approved');
         }
 
         await logAuditEvent({
@@ -589,7 +594,8 @@ async function executeApprovedBusinessActionInternal(
           execution_result: { error: execErr.message },
           updated_at: new Date().toISOString(),
         })
-        .eq('id', approvalRecord.id);
+        .eq('id', approvalRecord.id)
+        .eq('status', 'approved');
     }
 
     return {
