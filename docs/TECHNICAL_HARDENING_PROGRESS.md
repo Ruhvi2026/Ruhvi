@@ -175,7 +175,7 @@
   - `src/lib/ai/co-founder/workers/__tests__/phase1-truthful-contract.test.ts`: Updated Worker 12 truthful contract to test both DB failure (`unavailable`) and zero records (`insufficient_data`).
   - `src/lib/ai/co-founder/__tests__/phase4-failure-state-reporting.test.ts`: Added dedicated test suite covering all Phase 4 acceptance criteria.
 - Compatibility contracts preserved: Brain proactive brief, monitoring metrics, worker telemetry, tool bridge contracts, LiveKit voice brevity.
-- Fix commit: Pending git commit (Phase 4)
+- Fix commit: `404fab42`
 - Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase4-failure-state-reporting.test.ts` (8/8 passed)
 - Regression tests: Full Phase 1-4 suite: `session-lifecycle-contract.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase1-truthful-contract.test.ts`, `worker-12-monitoring.test.ts`, `outcomes.test.ts`, `proactive.test.ts`, `brain.test.ts` (86/86 passed), `npm run typecheck` (0 errors).
 - Remaining risk: None; failure states now cleanly convey degraded/unavailable uncertainty across all channels.
