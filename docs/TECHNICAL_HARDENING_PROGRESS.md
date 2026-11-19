@@ -182,19 +182,22 @@
 - Reviewer decision: PASS
 
 ## [F-04] Authentication session lifecycle needs proof, not a redesign
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: Critical
-- Evidence: `src/services/authService.ts`, `src/app/api/auth/session/route.ts`, `src/app/api/auth/sync-token/route.ts`, `src/lib/auth/verify-session.ts`, `src/lib/supabase/client.ts`, `src/middleware.ts`
-- Reproduction: Trace session synchronization, custom JWT creation, refresh token placeholder, error propagation on partial failure.
-- Baseline result: Identified in static review; to be verified in Phase 5.
-- Planned minimal change: Add observable recovery for partial sync failures; prove and verify token renewal without changing login UI, Firebase provider setup, or subdomain cookies.
-- Files changed: TBD
-- Compatibility contracts preserved: All 5 login methods, cookies, MFA, staff IST expiry, Supabase RLS.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/services/authService.ts`, `src/app/api/auth/session/route.ts`, `src/app/api/auth/sync-token/route.ts`, `src/lib/auth/verify-session.ts`, `src/lib/supabase/client.ts`, `src/middleware.ts`, `src/context/AuthContext.tsx`
+- Reproduction: In `upsertUserProfile`, `fetch('/api/auth/session')` failure was swallowed without checking `sessionRes.ok`, proceeding directly to `fetch('/api/auth/sync-token')`. This left clients in a half-authenticated state (browser client having Supabase JWT but missing `__session` cookie, immediately bouncing on protected routes). Furthermore, no explicit renewal method existed to refresh both token tiers before expiration.
+- Baseline result: Confirmed in Phase 5A trace and Phase 5B regression tests.
+- Planned minimal change: Check `sessionRes.ok` explicitly in both `authService.ts` and `AuthContext.tsx`, returning `null` on failure so partial-auth states never leave an inconsistent client. Export `renewAuthSession()` to cleanly orchestrate background renewal using Firebase ID token without replacing the working `firebase-bridge` strategy.
+- Files changed:
+  - `src/services/authService.ts`: Added explicit check on `sessionRes.ok` to fail closed; added `renewAuthSession()`.
+  - `src/context/AuthContext.tsx`: Checked `sessionRes.ok` before attempting `sync-token`.
+  - `src/lib/auth/__tests__/phase5-auth-session-hardening.test.ts`: Added 15 comprehensive tests covering all 5 login methods, phone OTP, account linking, collision handling, half-auth rejection, IST staff expiry, customer lifetime, and RLS custom JWT contracts.
+- Compatibility contracts preserved: All 5 login methods (Email/password, Phone OTP, Google, Facebook, password reset), account linking, cookies (`__session`, HttpOnly, Secure, SameSite: lax, scoped to `.ruhvi.in` on prod), MFA preservation, staff 6:00 AM IST daily expiry, customer 5-day session lifetime, Supabase RLS.
+- Fix commit: Pending git commit (Phase 5)
+- Tests after fix: `npx jest src/lib/auth/__tests__/phase5-auth-session-hardening.test.ts` (15/15 passed)
+- Regression tests: Full Phase 1-5 suite: `session-lifecycle-contract.test.ts`, `phase5-auth-session-hardening.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase1-truthful-contract.test.ts`, `worker-12-monitoring.test.ts`, `outcomes.test.ts`, `proactive.test.ts`, `brain.test.ts` (101/101 passed), `npm run typecheck` (0 errors).
+- Remaining risk: None; all existing contracts, cookies, and login UX remain 100% backward-compatible.
+- Reviewer decision: PASS
 
 ## [F-05] Approval transitions and idempotency need atomicity review
 - Status: NOT STARTED

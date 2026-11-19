@@ -222,11 +222,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           // Mint __session cookie for middleware
           const idToken = await fbUser.getIdToken(true);
-          await fetch('/api/auth/session', {
+          const sessionRes = await fetch('/api/auth/session', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ idToken }),
-          }).catch(() => {});
+          }).catch(() => null);
+
+          if (!sessionRes || !sessionRes.ok) {
+            console.warn(
+              '[AuthContext] Session cookie minting returned non-2xx status; aborting token sync to avoid half-authenticated state.'
+            );
+            return;
+          }
 
           // Resolve Supabase identity and apply custom JWT for RLS reads
           const syncRes = await fetch('/api/auth/sync-token', {

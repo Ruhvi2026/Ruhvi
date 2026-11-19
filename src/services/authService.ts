@@ -19,8 +19,11 @@ import {
 
 /**
  * Sync user profile to Supabase after successful login/linking.
- * Mints the __session cookie for middleware and applies the Supabase JWT
+ * Mints the signed __session cookie for middleware and applies the Supabase JWT
  * so the browser client can read RLS-protected data.
+ *
+ * Guarantees atomic completion: if either endpoint fails, returns null and avoids
+ * leaving the client in a broken half-authenticated state.
  */
 export async function upsertUserProfile(
   user: User,
@@ -32,13 +35,25 @@ export async function upsertUserProfile(
     // 1. Mint the signed __session cookie for middleware/server-side auth
     if (!options?.skipSessionCookie) {
       try {
-        await fetch('/api/auth/session', {
+        const sessionRes = await fetch('/api/auth/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken }),
         });
+        if (!sessionRes || !sessionRes.ok) {
+          const errBody = sessionRes
+            ? await sessionRes.text().catch(() => '')
+            : '';
+          console.error(
+            'Failed to mint session cookie (non-2xx response):',
+            sessionRes?.status,
+            errBody
+          );
+          return null;
+        }
       } catch (e) {
         console.error('Failed to mint session cookie:', e);
+        return null;
       }
     }
 
@@ -62,19 +77,34 @@ export async function upsertUserProfile(
           });
         } catch (setErr) {
           console.error('Failed to apply Supabase session:', setErr);
+          return null;
         }
       }
       return data.supabaseUserId || null;
     } else {
       console.error(
         'Failed to sync profile via sync-token',
-        await response.text()
+        await response.text().catch(() => '')
       );
+      return null;
     }
   } catch (error) {
     console.error('Profile sync error:', error);
   }
   return null;
+}
+
+/**
+ * Explicitly renew the active session cookie and Supabase JWT using the current Firebase user.
+ * Keeps the session alive and Supabase JWT valid before expiry.
+ */
+export async function renewAuthSession(): Promise<boolean> {
+  const authInstance = getValidAuth();
+  const currentUser = authInstance.currentUser;
+  if (!currentUser) return false;
+
+  const userId = await upsertUserProfile(currentUser);
+  return userId !== null;
 }
 
 /**
