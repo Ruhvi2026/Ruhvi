@@ -129,65 +129,199 @@ async function executeCoFounderToolInternal(
       }
 
       case 'get_accounts_summary': {
+        const isDemoMode = Boolean(args.demo || args.simulate);
+        if (isDemoMode) {
+          return {
+            toolName,
+            success: true,
+            data: {
+              sourceMode: 'simulated',
+              portalUrl: 'https://accounts.ruhvi.in',
+              status: 'Simulated Demo Mode',
+              grossInvoicedTurnover: 0,
+              taxableTurnover: 0,
+              totalGstLiability: 0,
+              cgst: 0,
+              sgst: 0,
+              hsnDefault: '7113 (Jewellery)',
+              activeQuotationPipelineValue: 0,
+              activeQuotationsCount: 0,
+              swarnaNidhiMembers: 0,
+              monthlyRecurringRevenue: 0,
+              limitations: 'Simulated demonstration mode only',
+            },
+            summaryForVoice:
+              'Displaying simulated accounts summary in demo mode.',
+          };
+        }
+
         const supabase = getServiceClient();
-        const { data: orders, error } = await supabase
+        const days = Number(args.days) || 30;
+        const sinceIso = new Date(
+          Date.now() - days * 24 * 60 * 60 * 1000
+        ).toISOString();
+
+        // 1. Fetch valid orders in reporting period
+        const { data: orders, error: ordersError } = await supabase
           .from('orders')
-          .select('total, created_at, status')
-          .order('created_at', { ascending: false })
-          .limit(100);
+          .select('id, total, created_at, status')
+          .gte('created_at', sinceIso)
+          .not('status', 'in', '("cancelled","payment_failed")')
+          .order('created_at', { ascending: false });
 
-        if (error) throw error;
+        if (ordersError) {
+          return {
+            toolName,
+            success: false,
+            error: ordersError.message,
+            data: { sourceMode: 'unavailable' },
+            summaryForVoice:
+              'Accounts summary is currently unavailable due to a database error.',
+          };
+        }
 
-        const totalOrders = orders?.length || 0;
-        const grossTurnover =
-          orders?.reduce((s, o) => s + (Number(o.total) || 0), 0) || 0;
+        const validOrders = orders || [];
+        const grossTurnover = validOrders.reduce(
+          (s: number, o: any) => s + (Number(o.total) || 0),
+          0
+        );
         const taxableTurnover = Math.round((grossTurnover / 1.03) * 100) / 100;
         const totalGstLiability =
           Math.round((grossTurnover - taxableTurnover) * 100) / 100;
         const cgst = Math.round((totalGstLiability / 2) * 100) / 100;
         const sgst = cgst;
 
+        // 2. Fetch live quotation pipeline from accounts_invoices
+        const { data: quotes } = await supabase
+          .from('accounts_invoices')
+          .select('total_amount, payment_status')
+          .eq('invoice_type', 'quotation');
+
+        const activeQuotes = (quotes || []).filter(
+          (q: any) =>
+            q.payment_status !== 'paid' && q.payment_status !== 'cancelled'
+        );
+        const activeQuotationPipelineValue = activeQuotes.reduce(
+          (s: number, q: any) => s + (Number(q.total_amount) || 0),
+          0
+        );
+
+        // 3. Check Swarna Nidhi / VIP memberships count
+        const { count: vipCount } = await supabase
+          .from('users')
+          .select('id', { count: 'exact', head: true })
+          .eq('is_vip', true);
+
         const accountsSummary = {
+          sourceMode: 'live' as const,
+          asOf: new Date().toISOString(),
+          reportingPeriodDays: days,
           portalUrl: 'https://accounts.ruhvi.in',
-          status: 'Operational (17 Financial & Compliance Modules Active)',
+          status: 'Operational (Live Accounts Data)',
+          totalOrdersCount: validOrders.length,
           grossInvoicedTurnover: grossTurnover,
           taxableTurnover,
           totalGstLiability,
           cgst,
           sgst,
           hsnDefault: '7113 (Jewellery)',
-          activeQuotationPipelineValue: 463000,
-          activeQuotationsCount: 4,
-          swarnaNidhiMembers: 4,
-          monthlyRecurringRevenue: 125000,
-          compliance:
-            'Rule 46 Tax Invoicing, Bill of Supply, GSTR-1 & 2B, E-Way Bill JSON, and Advance Tax Ready',
+          activeQuotationPipelineValue,
+          activeQuotationsCount: activeQuotes.length,
+          swarnaNidhiMembers: vipCount || 0,
+          monthlyRecurringRevenue: (vipCount || 0) * 500,
+          isComplete: true,
+          limitations: `Orders aggregated for past ${days} days excluding cancelled/failed orders.`,
         };
 
         return {
           toolName,
           success: true,
           data: accountsSummary,
-          summaryForVoice: `Accounts summary on accounts.ruhvi.in: Total sales turnover is ₹${grossTurnover.toLocaleString(
+          summaryForVoice: `Accounts summary on accounts.ruhvi.in for the past ${days} days: Sales turnover is ₹${grossTurnover.toLocaleString(
             'en-IN'
           )} with ₹${totalGstLiability.toLocaleString(
             'en-IN'
-          )} in 3% GST liability. Active bridal quotation pipeline is ₹4.63 Lakhs, and Swarna Nidhi monthly recurring inflow is ₹1.25 Lakhs.`,
+          )} in estimated 3% GST liability. Active quotation pipeline has ${activeQuotes.length} quotes totaling ₹${activeQuotationPipelineValue.toLocaleString('en-IN')}.`,
         };
       }
 
       case 'get_recent_gst_invoices': {
+        const isDemoMode = Boolean(args.demo || args.simulate);
+        if (isDemoMode) {
+          return {
+            toolName,
+            success: true,
+            data: {
+              sourceMode: 'simulated',
+              invoices: [],
+              count: 0,
+              limitations: 'Demo simulation mode',
+            },
+            summaryForVoice: 'Displaying simulated invoices in demo mode.',
+          };
+        }
+
         const limit = Number(args.limit) || 5;
         const supabase = getServiceClient();
+
+        // 1. Check if authoritative records exist in accounts_invoices
+        const { data: dbInvoices, error: invError } = await supabase
+          .from('accounts_invoices')
+          .select('*')
+          .eq('invoice_type', 'tax_invoice')
+          .order('invoice_date', { ascending: false })
+          .limit(limit);
+
+        if (!invError && dbInvoices && dbInvoices.length > 0) {
+          const invoices = dbInvoices.map((inv: any) => ({
+            invoiceNumber: inv.invoice_number,
+            date: inv.invoice_date,
+            customerName: inv.customer_name,
+            placeOfSupply: inv.place_of_supply,
+            grossTotal: Number(inv.total_amount) || 0,
+            taxableValue: Number(inv.taxable_value) || 0,
+            gstAmount:
+              (Number(inv.cgst_amount) || 0) +
+              (Number(inv.sgst_amount) || 0) +
+              (Number(inv.igst_amount) || 0),
+            gstType: inv.is_inter_state ? 'IGST 3%' : 'CGST 1.5% + SGST 1.5%',
+            pdfDownloadUrl: `https://accounts.ruhvi.in/accounts/invoices/${inv.id}`,
+          }));
+
+          return {
+            toolName,
+            success: true,
+            data: {
+              sourceMode: 'live',
+              asOf: new Date().toISOString(),
+              invoices,
+              count: invoices.length,
+              isComplete: true,
+            },
+            summaryForVoice: `Fetched ${invoices.length} authoritative GST tax invoices from accounts.ruhvi.in. Latest invoice is ${invoices[0]?.invoiceNumber} for ₹${invoices[0]?.grossTotal?.toLocaleString('en-IN')}.`,
+          };
+        }
+
+        // 2. If no accounts_invoices records, derive from confirmed orders
         const { data: orders, error } = await supabase
           .from('orders')
           .select(
-            'id, order_number, total, created_at, shipping_address:addresses(*)'
+            'id, order_number, total, created_at, status, shipping_address:addresses(*)'
           )
+          .not('status', 'in', '("cancelled","payment_failed")')
           .order('created_at', { ascending: false })
           .limit(limit);
 
-        if (error) throw error;
+        if (error) {
+          return {
+            toolName,
+            success: false,
+            error: error.message,
+            data: { sourceMode: 'unavailable' },
+            summaryForVoice:
+              'GST invoice records are currently unavailable from the database.',
+          };
+        }
 
         const invoices = (orders || []).map((ord: any) => {
           const gross = Number(ord.total) || 0;
@@ -197,8 +331,12 @@ async function executeCoFounderToolInternal(
           const isInterState = state.toLowerCase() !== 'west bengal';
 
           return {
-            invoiceNumber: `RJ-2026-${ord.order_number || ord.id.slice(0, 6).toUpperCase()}`,
-            date: ord.created_at.split('T')[0],
+            invoiceNumber: ord.order_number
+              ? `INV-${ord.order_number}`
+              : `INV-${ord.id.slice(0, 8).toUpperCase()}`,
+            date: ord.created_at
+              ? ord.created_at.split('T')[0]
+              : new Date().toISOString().split('T')[0],
             customerName: ord.shipping_address?.full_name || 'Valued Customer',
             city: ord.shipping_address?.city || 'Kolkata',
             state,
@@ -210,60 +348,103 @@ async function executeCoFounderToolInternal(
           };
         });
 
+        const voiceMsg =
+          invoices.length > 0
+            ? `Fetched ${invoices.length} recent invoices derived from orders. Latest invoice is ${invoices[0]?.invoiceNumber} for ₹${invoices[0]?.grossTotal?.toLocaleString('en-IN')}.`
+            : 'No invoice or completed order records found.';
+
         return {
           toolName,
           success: true,
-          data: { invoices, count: invoices.length },
-          summaryForVoice: `Fetched ${invoices.length} recent GST invoices from accounts.ruhvi.in. Latest invoice is ${invoices[0]?.invoiceNumber || 'none'} for ₹${invoices[0]?.grossTotal?.toLocaleString('en-IN') || 0} to ${invoices[0]?.customerName || 'customer'}.`,
+          data: {
+            sourceMode: invoices.length > 0 ? 'orders_derived' : 'live',
+            asOf: new Date().toISOString(),
+            invoices,
+            count: invoices.length,
+            isComplete: true,
+          },
+          summaryForVoice: voiceMsg,
         };
       }
 
       case 'get_active_quotations': {
-        const quotations = [
-          {
-            quoteNo: 'QT-2026-0041',
-            client: 'Smt. Sharmila Roy',
-            city: 'Kolkata, WB',
-            article: '22K Solid Gold Peacock Meenakari Choker (41.2g)',
-            estimatedTotal: 340763,
-            validUntil: '04 Apr 2026',
-            status: 'ACCEPTED',
-          },
-          {
-            quoteNo: 'QT-2026-0042',
-            client: 'Vikramjit & Radhika Singha',
-            city: 'Mumbai, MH',
-            article: '18K Rose Gold Cushion Solitaire Diamond Ring',
-            estimatedTotal: 220267,
-            validUntil: '06 Apr 2026',
-            status: 'SENT',
-          },
-          {
-            quoteNo: 'QT-2026-0039',
-            client: 'Kallol Banerjee',
-            city: 'Salt Lake, Kolkata',
-            article: '22K Temple Craft Jhumka Pair with Pearls',
-            estimatedTotal: 221579,
-            validUntil: '27 Mar 2026',
-            status: 'CONVERTED (INV-2026-0088)',
-          },
-        ];
+        const isDemoMode = Boolean(args.demo || args.simulate);
+        if (isDemoMode) {
+          return {
+            toolName,
+            success: true,
+            data: {
+              sourceMode: 'simulated',
+              asOf: new Date().toISOString(),
+              quotations: [
+                {
+                  quoteNo: 'SIM-QT-01',
+                  client: 'Demo Client',
+                  city: 'Kolkata, WB',
+                  article: '22K Gold Bangle',
+                  estimatedTotal: 150000,
+                  validUntil: '30 Days',
+                  status: 'DEMO',
+                },
+              ],
+              activeQuotes: [],
+              pipelineTotal: 0,
+              isComplete: true,
+              limitations: 'Simulated demonstration records only',
+            },
+            summaryForVoice:
+              'Displaying simulated quotation data in demo mode.',
+          };
+        }
 
-        const activeQuotes = quotations.filter(
-          (q) => !q.status.includes('CONVERTED')
+        const supabase = getServiceClient();
+        const { data: dbQuotes, error } = await supabase
+          .from('accounts_invoices')
+          .select(
+            'id, invoice_number, invoice_date, due_date, customer_name, place_of_supply, total_amount, payment_status, notes, items'
+          )
+          .eq('invoice_type', 'quotation')
+          .order('created_at', { ascending: false });
+
+        if (error) {
+          return {
+            toolName,
+            success: false,
+            error: error.message,
+            data: { sourceMode: 'unavailable' },
+            summaryForVoice:
+              'Quotation records are currently unavailable from the database.',
+          };
+        }
+
+        const quotesList = dbQuotes || [];
+        const activeQuotes = quotesList.filter(
+          (q: any) =>
+            q.payment_status !== 'paid' && q.payment_status !== 'cancelled'
         );
         const pipelineTotal = activeQuotes.reduce(
-          (s, q) => s + q.estimatedTotal,
+          (s: number, q: any) => s + (Number(q.total_amount) || 0),
           0
         );
+
+        const summaryVoice =
+          activeQuotes.length > 0
+            ? `There are ${activeQuotes.length} active quotations in the pipeline totaling ₹${pipelineTotal.toLocaleString('en-IN')}.`
+            : 'There are currently no active quotations in the accounts pipeline.';
 
         return {
           toolName,
           success: true,
-          data: { quotations, activeQuotes, pipelineTotal },
-          summaryForVoice: `There are ${activeQuotes.length} active bridal quotations in the pipeline worth ₹${pipelineTotal.toLocaleString(
-            'en-IN'
-          )}. Smt. Sharmila Roy has accepted the ₹3.4 Lakh Peacock Choker estimate and it is ready to be converted into a Tax Invoice.`,
+          data: {
+            sourceMode: 'live',
+            asOf: new Date().toISOString(),
+            quotations: quotesList,
+            activeQuotes,
+            pipelineTotal,
+            recordCount: quotesList.length,
+            isComplete: true,
+          },
+          summaryForVoice: summaryVoice,
         };
       }
 

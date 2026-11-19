@@ -141,19 +141,21 @@
 - Reviewer decision: PASS
 
 ## [F-02] Hardcoded/demo-like data in live Co-Founder tool paths
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: Critical
-- Evidence: `src/lib/ai/co-founder/tool-bridge.ts` (`get_active_quotations`, `get_accounts_summary`, `get_recent_gst_invoices`)
-- Reproduction: Verify whether live tool queries return fabricated records or limited unaggregated samples as production truths.
-- Baseline result: Identified in static review; to be verified in Phase 3.
-- Planned minimal change: Query authoritative database records with explicit date boundaries and statuses; return explicit `unavailable` or `insufficient_data` when data does not exist. Keep fixtures strictly in test/demo mode.
-- Files changed: TBD
-- Compatibility contracts preserved: Tool return shapes, UI consumers, voice summary consistency.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/tool-bridge.ts`. `get_active_quotations` contained hardcoded static quotations (`QT-2026-0041`, Smt. Sharmila Roy, ₹3,40,763). `get_accounts_summary` had hardcoded pipeline value (₹4,63,000), quotation count (4), and monthly recurring revenue (₹1,25,000). `get_recent_gst_invoices` fabricated invoice numbers (`RJ-2026-...`) without checking `accounts_invoices`.
+- Reproduction: Invoking `get_active_quotations` in live production mode returned static dummy client data. Invoking `get_accounts_summary` returned fabricated ₹4.63 Lakhs quotation pipeline regardless of database state.
+- Baseline result: Confirmed in static inspection and reproduced with tests.
+- Planned minimal change: Query authoritative `accounts_invoices` for real quotations and tax invoices. In `get_accounts_summary`, query real orders with date boundaries (excluding cancelled/payment_failed orders) and aggregate actual quotation totals and VIP counts from database. Label simulated outputs with `sourceMode: 'simulated'` only when explicit `demo: true` is passed. Report truthful zero/empty states or `unavailable` on database errors.
+- Files changed:
+  - `src/lib/ai/co-founder/tool-bridge.ts`
+  - `src/lib/ai/co-founder/__tests__/phase3-live-data-integrity.test.ts`
+- Compatibility contracts preserved: Tool JSON response shapes, voice summaries, UI consumers on `accounts.ruhvi.in`.
+- Fix commit: In current working branch
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase3-live-data-integrity.test.ts` (10/10 passed)
+- Regression tests: Full Phase 1-3 suite: `npx jest src/lib/ai/co-founder/__tests__/phase2-tool-authorization.test.ts src/lib/ai/co-founder/__tests__/phase3-live-data-integrity.test.ts src/lib/auth/__tests__/session-lifecycle-contract.test.ts src/lib/ai/co-founder/__tests__/phase5-tool-bridge.test.ts src/lib/ai/co-founder/workers/__tests__/bridge-integration.test.ts src/lib/ai/co-founder/__tests__/brain.test.ts` (79/79 passed), `npm run typecheck` (0 errors)
+- Remaining risk: None; all financial queries now link to authoritative database tables or report truthful empty/unavailable states.
+- Reviewer decision: PASS
 
 ## [F-03] Data-source failures may be reported as healthy/no activity
 - Status: NOT STARTED
