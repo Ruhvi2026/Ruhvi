@@ -611,26 +611,36 @@ async function executeCoFounderToolInternal(
       case 'get_proactive_signals': {
         const limit =
           typeof args.limit === 'number' ? Math.min(args.limit, 10) : 5;
-        const signals = await getActiveProactiveSignals(limit);
+        try {
+          const signals = await getActiveProactiveSignals(limit);
 
-        const count = signals.length;
-        if (count === 0) {
+          const count = signals.length;
+          if (count === 0) {
+            return {
+              toolName,
+              success: true,
+              data: [],
+              summaryForVoice:
+                'All business metrics, stock levels, and support tickets are currently within normal baseline parameters (verified from active telemetry).',
+            };
+          }
+
+          const top = signals[0];
           return {
             toolName,
             success: true,
-            data: [],
+            data: signals,
+            summaryForVoice: `There are ${count} active proactive signals. Most critical: ${top.summary}`,
+          };
+        } catch (err: any) {
+          return {
+            toolName,
+            success: false,
+            error: `Proactive signal telemetry unavailable: ${err?.message || 'service error'}`,
             summaryForVoice:
-              'All business metrics, stock levels, and support tickets are currently within normal baseline parameters.',
+              'Proactive signal service is temporarily unavailable. Live telemetry cannot be confirmed.',
           };
         }
-
-        const top = signals[0];
-        return {
-          toolName,
-          success: true,
-          data: signals,
-          summaryForVoice: `There are ${count} active proactive signals. Most critical: ${top.summary}`,
-        };
       }
 
       case 'acknowledge_proactive_signal': {
@@ -2280,7 +2290,12 @@ export async function executeCoFounderTool(
           errorMessage: result.error,
           userId: args.userId || args.user_id,
         });
-      } catch {}
+      } catch (telemetryErr: any) {
+        console.warn(
+          '[Tool Bridge] Failed to record tool telemetry:',
+          telemetryErr?.message || 'unknown error'
+        );
+      }
 
       return result;
     }

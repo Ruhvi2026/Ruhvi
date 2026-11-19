@@ -158,19 +158,28 @@
 - Reviewer decision: PASS
 
 ## [F-03] Data-source failures may be reported as healthy/no activity
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: High
-- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/workers/worker-12-monitoring.ts`
-- Reproduction: Inspect silent `catch` blocks in proactive signal and memory retrieval where errors fall back to empty/null and report "normal" or zero events.
-- Baseline result: Identified in static review; to be verified in Phase 4.
-- Planned minimal change: Introduce typed data source status (`healthy`, `unavailable`, `degraded`, `insufficient_data`, `cached`).
-- Files changed: TBD
-- Compatibility contracts preserved: Brain proactive brief, monitoring metrics, worker telemetry.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/workers/worker-12-monitoring.ts`, `src/lib/ai/co-founder/proactive.ts`, `src/lib/ai/co-founder/outcomes.ts`, `src/lib/ai/co-founder/tool-bridge.ts`
+- Reproduction: Query failures in `getActiveProactiveSignals` or `getOutcomeAnalytics` previously caught silently and returned empty arrays / null, causing the brain to assert "All systems and metrics within normal parameters" and worker 12 to claim "zero recorded outcome records" with 100% success rate.
+- Baseline result: Confirmed in static review and test harness; query errors masqueraded as normal / healthy zero counts.
+- Planned minimal change: Introduce typed data source status (`healthy`, `unavailable`, `degraded`, `insufficient_data`, `cached`). Re-throw errors from data retrieval layers to make failures observable; distinguish empty authoritative queries from connection/database failures; report degraded status in system prompt and tool summaries without leaking secrets or raw provider errors.
+- Files changed:
+  - `src/lib/ai/co-founder/workers/types.ts`: Extended `WorkerDataSourceMode` with `degraded` and added `DataSourceStatus` contract.
+  - `src/lib/ai/co-founder/proactive.ts`: Replaced silent swallow with error propagation on DB query errors; safely logged auto-reconciliation step.
+  - `src/lib/ai/co-founder/brain.ts`: Replaced silent catches in memory retrieval with safe degraded warnings; explicitly distinguished `unavailable` (telemetry unconfirmed) from `healthy` (0 active alerts confirmed) in proactive signals block.
+  - `src/lib/ai/co-founder/tool-bridge.ts`: Caught telemetry failures with safe logs; in `get_proactive_signals`, returned `success: false` and unavailable voice summary on query failure rather than claiming all metrics are normal.
+  - `src/lib/ai/co-founder/outcomes.ts`: Propagated errors in `getOutcomeAnalytics` instead of returning 100% success rate; fixed default 100% success rate on 0 actions to 0%. Safe log in feedback memory persistence.
+  - `src/lib/ai/co-founder/engineering.ts`: Replaced silent catch in migration directory read with safe warning.
+  - `src/lib/ai/co-founder/workers/worker-12-monitoring.ts`: Added `unavailable` to report status; distinguished database retrieval failure from genuine 0 recorded outcomes; updated findings, evidence, problems, and voice summaries accordingly.
+  - `src/lib/ai/co-founder/workers/__tests__/phase1-truthful-contract.test.ts`: Updated Worker 12 truthful contract to test both DB failure (`unavailable`) and zero records (`insufficient_data`).
+  - `src/lib/ai/co-founder/__tests__/phase4-failure-state-reporting.test.ts`: Added dedicated test suite covering all Phase 4 acceptance criteria.
+- Compatibility contracts preserved: Brain proactive brief, monitoring metrics, worker telemetry, tool bridge contracts, LiveKit voice brevity.
+- Fix commit: Pending git commit (Phase 4)
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase4-failure-state-reporting.test.ts` (8/8 passed)
+- Regression tests: Full Phase 1-4 suite: `session-lifecycle-contract.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase1-truthful-contract.test.ts`, `worker-12-monitoring.test.ts`, `outcomes.test.ts`, `proactive.test.ts`, `brain.test.ts` (86/86 passed), `npm run typecheck` (0 errors).
+- Remaining risk: None; failure states now cleanly convey degraded/unavailable uncertainty across all channels.
+- Reviewer decision: PASS
 
 ## [F-04] Authentication session lifecycle needs proof, not a redesign
 - Status: NOT STARTED

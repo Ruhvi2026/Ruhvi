@@ -89,7 +89,12 @@ export async function getCoFounderSystemPrompt(
               )
               .join('\n');
         }
-      } catch {}
+      } catch (legacyErr: any) {
+        console.warn(
+          '[Co-Founder Brain] Legacy memories retrieval failed (degraded):',
+          legacyErr?.message || 'unknown error'
+        );
+      }
     }
 
     // Query Cloudflare D1 persistent instructions if enabled (RSI Phase 2 & 11)
@@ -116,25 +121,39 @@ export async function getCoFounderSystemPrompt(
             ? d1Block
             : `${memoryBlock}\n${d1Block}`;
         }
-      } catch {}
+      } catch (d1Err: any) {
+        console.warn(
+          '[Co-Founder Brain] Cloudflare D1 persistent memories retrieval failed (degraded):',
+          d1Err?.message || 'unknown error'
+        );
+      }
     }
   }
 
   let proactiveSignals: any[] = [];
+  let signalStatus: 'healthy' | 'unavailable' = 'healthy';
   try {
     proactiveSignals = await getActiveProactiveSignals(3);
-  } catch {}
+  } catch (sigErr: any) {
+    signalStatus = 'unavailable';
+    console.warn(
+      '[Co-Founder Brain] Proactive signals service unavailable (degraded):',
+      sigErr?.message || 'unknown error'
+    );
+  }
 
   const proactiveBlock =
-    proactiveSignals.length > 0
-      ? `ACTIVE PROACTIVE SIGNALS & ALERTS:\n` +
-        proactiveSignals
-          .map(
-            (s) =>
-              `- [${s.severity.toUpperCase()} ${s.category}] ${s.title}: ${s.summary}`
-          )
-          .join('\n')
-      : `ACTIVE PROACTIVE SIGNALS: All systems and metrics within normal parameters.`;
+    signalStatus === 'unavailable'
+      ? `ACTIVE PROACTIVE SIGNALS: [Degraded] Proactive signal service is temporarily unavailable. Do NOT assume all systems and metrics are normal; state that live telemetry is unconfirmed if asked.`
+      : proactiveSignals.length > 0
+        ? `ACTIVE PROACTIVE SIGNALS & ALERTS:\n` +
+          proactiveSignals
+            .map(
+              (s) =>
+                `- [${s.severity.toUpperCase()} ${s.category}] ${s.title}: ${s.summary}`
+            )
+            .join('\n')
+        : `ACTIVE PROACTIVE SIGNALS: All systems and metrics within normal parameters (verified from active telemetry).`;
 
   return `
 You are the AI Co-Founder of "Ruhvi", an exquisite, high-growth fine jewellery brand based in India (ruhvi.in).

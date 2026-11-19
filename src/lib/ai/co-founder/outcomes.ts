@@ -100,6 +100,7 @@ export interface OutcomeAnalyticsSummary {
   conflictedOutcomes: number;
   learningSignalsGenerated: number;
   executiveVoiceSummary: string;
+  sourceMode?: import('./workers/types').WorkerDataSourceMode;
 }
 
 /**
@@ -227,7 +228,12 @@ export async function recordUserFeedback(input: UserFeedbackInput): Promise<{
           updated_at: new Date().toISOString(),
         },
       ]);
-    } catch {}
+    } catch (memErr: any) {
+      console.warn(
+        '[Outcome] Failed to persist founder feedback memory:',
+        memErr?.message || 'unknown error'
+      );
+    }
   }
 
   const voiceSummary = isCorrection
@@ -322,16 +328,22 @@ export async function getOutcomeAnalytics(
     .select('*')
     .gte('created_at', since);
 
-  if (error || !data || data.length === 0) {
+  if (error) {
+    console.warn('[Outcome Analytics] Database query error:', error.message);
+    throw new Error(`Failed to query outcome analytics: ${error.message}`);
+  }
+
+  if (!data || data.length === 0) {
     return {
       totalOutcomesTracked: 0,
       acceptanceRate: 0,
       rejectionRate: 0,
-      actionExecutionSuccessRate: 100,
+      actionExecutionSuccessRate: 0,
       verifiedSuccessRate: 0,
       pendingVerifications: 0,
       conflictedOutcomes: 0,
       learningSignalsGenerated: 0,
+      sourceMode: 'insufficient_data',
       executiveVoiceSummary:
         'No outcome tracking records found for the past thirty days. The learning loop is awaiting new decisions.',
     };
@@ -359,7 +371,7 @@ export async function getOutcomeAnalytics(
   ).length;
   const actionTotal = actionExecuted + actionFailed;
   const actionExecutionSuccessRate =
-    actionTotal > 0 ? Math.round((actionExecuted / actionTotal) * 100) : 100;
+    actionTotal > 0 ? Math.round((actionExecuted / actionTotal) * 100) : 0;
 
   const verified = data.filter(
     (d) => d.verification_status === 'verified'

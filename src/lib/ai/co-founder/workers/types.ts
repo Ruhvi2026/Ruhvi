@@ -27,7 +27,19 @@ export type WorkerDataSourceMode =
   | 'unavailable'
   | 'partial'
   | 'insufficient_data'
-  | 'verified';
+  | 'verified'
+  | 'degraded';
+
+export interface DataSourceStatus {
+  mode: WorkerDataSourceMode;
+  isAvailable: boolean;
+  hasSufficientData: boolean;
+  isDegraded: boolean;
+  isCached: boolean;
+  sourceTimestamp?: string;
+  evidenceSummary?: string;
+  unconfirmedMetrics?: string[];
+}
 
 export type WorkerExecutionStatus =
   | 'not_required'

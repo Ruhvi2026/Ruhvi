@@ -658,20 +658,27 @@ export async function getActiveProactiveSignals(
 
   try {
     // 1. Auto-reconcile support ticket signals: if all tickets are resolved, auto-acknowledge stale ticket signals
-    const { count: openCount } = await supabase
-      .from('support_tickets')
-      .select('id', { count: 'exact', head: true })
-      .in('status', ['open', 'in_progress', 'pending']);
+    try {
+      const { count: openCount } = await supabase
+        .from('support_tickets')
+        .select('id', { count: 'exact', head: true })
+        .in('status', ['open', 'in_progress', 'pending']);
 
-    if (openCount === 0) {
-      await supabase
-        .from('co_founder_signals')
-        .update({
-          is_acknowledged: true,
-          acknowledged_at: new Date().toISOString(),
-        })
-        .eq('signal_type', 'urgent_tickets')
-        .eq('is_acknowledged', false);
+      if (openCount === 0) {
+        await supabase
+          .from('co_founder_signals')
+          .update({
+            is_acknowledged: true,
+            acknowledged_at: new Date().toISOString(),
+          })
+          .eq('signal_type', 'urgent_tickets')
+          .eq('is_acknowledged', false);
+      }
+    } catch (reconcileErr: any) {
+      console.warn(
+        '[Proactive Signals] Stale ticket auto-reconciliation skipped:',
+        reconcileErr?.message || 'unknown error'
+      );
     }
 
     const { data, error } = await supabase
@@ -681,7 +688,15 @@ export async function getActiveProactiveSignals(
       .order('created_at', { ascending: false })
       .limit(limit);
 
-    if (error || !data) return [];
+    if (error) {
+      console.warn(
+        '[Proactive Signals] Database retrieval error:',
+        error.message
+      );
+      throw new Error(`Failed to retrieve proactive signals: ${error.message}`);
+    }
+
+    if (!data) return [];
 
     return data.map((d: any) => ({
       id: d.id,
@@ -700,8 +715,11 @@ export async function getActiveProactiveSignals(
       createdAt: d.created_at,
     }));
   } catch (err: any) {
-    console.error('Error fetching active signals:', err);
-    return [];
+    console.warn(
+      '[Proactive Signals] Error fetching active signals:',
+      err?.message || 'unknown error'
+    );
+    throw err;
   }
 }
 

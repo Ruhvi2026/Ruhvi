@@ -19,7 +19,7 @@ import { getServiceClient } from '@/lib/supabase/service';
 export interface VerificationReportData {
   verifiedActionsCount: number;
   successRatePercent: number;
-  status: 'verified' | 'inconclusive' | 'insufficient_data';
+  status: 'verified' | 'inconclusive' | 'insufficient_data' | 'unavailable';
   confidenceNote?: string;
   conflictCount: number;
   regressionsDetected: string[];
@@ -80,48 +80,70 @@ export class MonitoringVerificationWorker implements AIWorkerInterface {
       }));
 
       // 2. Fetch statistical outcome intelligence
-      const rawOutcomeStats = (await getOutcomeAnalytics(30).catch(
-        () => null
-      )) as any;
+      let rawOutcomeStats: any = null;
+      let outcomeFetchFailed = false;
+      let outcomeFetchError: string | null = null;
 
-      const totalActionsExecuted: number =
-        rawOutcomeStats?.totalActionsExecuted ??
-        rawOutcomeStats?.totalOutcomesTracked ??
-        0;
-      const successRatePercent: number =
-        rawOutcomeStats?.verifiedOutcomes?.successRatePercent ??
-        rawOutcomeStats?.verifiedSuccessRate ??
-        rawOutcomeStats?.actionExecutionSuccessRate ??
-        0;
-      const positiveCount: number =
-        rawOutcomeStats?.verifiedOutcomes?.positiveCount ?? 0;
-      const neutralCount: number =
-        rawOutcomeStats?.verifiedOutcomes?.neutralCount ?? 0;
-      const negativeCount: number =
-        rawOutcomeStats?.verifiedOutcomes?.negativeCount ?? 0;
-      const conflicts: any[] = Array.isArray(rawOutcomeStats?.conflicts)
-        ? rawOutcomeStats.conflicts
-        : [];
+      try {
+        rawOutcomeStats = await getOutcomeAnalytics(30);
+      } catch (err: any) {
+        outcomeFetchFailed = true;
+        outcomeFetchError = err?.message || 'Database retrieval error';
+        console.warn(
+          '[Worker 12: Monitoring] Failed to retrieve outcome analytics:',
+          outcomeFetchError
+        );
+      }
 
-      const reportStatus: VerificationReportData['status'] =
-        totalActionsExecuted === 0
+      const totalActionsExecuted: number = outcomeFetchFailed
+        ? 0
+        : (rawOutcomeStats?.totalActionsExecuted ??
+          rawOutcomeStats?.totalOutcomesTracked ??
+          0);
+      const successRatePercent: number = outcomeFetchFailed
+        ? 0
+        : (rawOutcomeStats?.verifiedOutcomes?.successRatePercent ??
+          rawOutcomeStats?.verifiedSuccessRate ??
+          rawOutcomeStats?.actionExecutionSuccessRate ??
+          0);
+      const positiveCount: number = outcomeFetchFailed
+        ? 0
+        : (rawOutcomeStats?.verifiedOutcomes?.positiveCount ?? 0);
+      const neutralCount: number = outcomeFetchFailed
+        ? 0
+        : (rawOutcomeStats?.verifiedOutcomes?.neutralCount ?? 0);
+      const negativeCount: number = outcomeFetchFailed
+        ? 0
+        : (rawOutcomeStats?.verifiedOutcomes?.negativeCount ?? 0);
+      const conflicts: any[] =
+        !outcomeFetchFailed && Array.isArray(rawOutcomeStats?.conflicts)
+          ? rawOutcomeStats.conflicts
+          : [];
+
+      const reportStatus: VerificationReportData['status'] = outcomeFetchFailed
+        ? 'unavailable'
+        : totalActionsExecuted === 0
           ? 'insufficient_data'
           : totalActionsExecuted < 5
             ? 'inconclusive'
             : 'verified';
 
-      const sourceMode: WorkerDataSourceMode =
-        reportStatus === 'insufficient_data'
+      const sourceMode: WorkerDataSourceMode = outcomeFetchFailed
+        ? 'unavailable'
+        : reportStatus === 'insufficient_data'
           ? 'insufficient_data'
           : reportStatus === 'inconclusive'
             ? 'partial'
             : 'verified';
 
       const reportedSuccessRate: number =
-        totalActionsExecuted === 0 ? 0 : successRatePercent;
+        outcomeFetchFailed || totalActionsExecuted === 0
+          ? 0
+          : successRatePercent;
 
-      const confidenceNote =
-        totalActionsExecuted === 0
+      const confidenceNote = outcomeFetchFailed
+        ? 'Outcome analytics telemetry is unavailable due to an error fetching records from co_founder_outcomes.'
+        : totalActionsExecuted === 0
           ? 'Zero recorded action executions in co_founder_outcomes ledger.'
           : totalActionsExecuted < 5
             ? `Sample size (${totalActionsExecuted} actions) is below minimum threshold (5); outcome success rate is marked INCONCLUSIVE.`
@@ -139,7 +161,17 @@ export class MonitoringVerificationWorker implements AIWorkerInterface {
       const recommendations: string[] = [];
       const regressionsDetected: string[] = [];
 
-      if (totalActionsExecuted === 0) {
+      if (outcomeFetchFailed) {
+        findings.push(
+          'Closed-loop outcome review: Outcome analytics telemetry is UNAVAILABLE due to a database retrieval error.'
+        );
+        evidence.push(
+          'co_founder_outcomes database query failed or is currently unreachable; verified metrics cannot be confirmed.'
+        );
+        problems.push(
+          'Outcome verification service is currently unreachable; cannot confirm success rate or regression status.'
+        );
+      } else if (totalActionsExecuted === 0) {
         findings.push(
           'Closed-loop outcome review: 0 executed actions evaluated; outcome tracking telemetry is INSUFFICIENT_DATA.'
         );
@@ -272,8 +304,9 @@ export class MonitoringVerificationWorker implements AIWorkerInterface {
             ? 'high'
             : 'medium';
 
-      const voiceSummary =
-        totalActionsExecuted === 0
+      const voiceSummary = outcomeFetchFailed
+        ? 'Monitoring and verification: Outcome telemetry is currently UNAVAILABLE due to a data retrieval error. System health cannot be confirmed.'
+        : totalActionsExecuted === 0
           ? 'Monitoring and verification complete. Outcome telemetry is currently in INSUFFICIENT_DATA state with 0 tracked outcomes; no success rates have been fabricated.'
           : totalActionsExecuted < 5
             ? `Monitoring and verification complete. Analyzed ${totalActionsExecuted} executed actions with ${successRatePercent}% raw success; result is inconclusive due to small sample size.`

@@ -112,7 +112,7 @@ describe('Phase 1: Truthful Outputs & Zero-Fabrication Contract', () => {
   });
 
   describe('Worker 12: Monitoring & Outcome Verification Truthful Contract', () => {
-    it('returns INSUFFICIENT_DATA when getOutcomeAnalytics fails instead of returning 80% or 87.5%', async () => {
+    it('returns UNAVAILABLE when getOutcomeAnalytics fails instead of returning 80% or fabricating zero records', async () => {
       jest
         .spyOn(outcomesModule, 'verifyDueActionPlanOutcomes')
         .mockResolvedValueOnce({
@@ -130,12 +130,50 @@ describe('Phase 1: Truthful Outputs & Zero-Fabrication Contract', () => {
         task: 'Verify action plan outcomes',
       });
 
+      expect(output.sourceMode).toBe('unavailable');
+      expect(output.data?.status).toBe('unavailable');
+      expect(output.data?.verifiedActionsCount).toBe(0);
+      expect(output.data?.successRatePercent).toBe(0);
+      expect(output.findings.some((f) => f.includes('UNAVAILABLE'))).toBe(true);
+      expect(output.executiveVoiceSummary).toContain('UNAVAILABLE');
+    });
+
+    it('returns INSUFFICIENT_DATA when getOutcomeAnalytics successfully returns zero records', async () => {
+      jest
+        .spyOn(outcomesModule, 'verifyDueActionPlanOutcomes')
+        .mockResolvedValueOnce({
+          verifiedCount: 0,
+          plans: [],
+        } as any);
+
+      jest.spyOn(outcomesModule, 'getOutcomeAnalytics').mockResolvedValueOnce({
+        totalOutcomesTracked: 0,
+        acceptanceRate: 0,
+        rejectionRate: 0,
+        actionExecutionSuccessRate: 0,
+        verifiedSuccessRate: 0,
+        pendingVerifications: 0,
+        conflictedOutcomes: 0,
+        learningSignalsGenerated: 0,
+        executiveVoiceSummary:
+          'No outcome tracking records found for the past thirty days.',
+        sourceMode: 'insufficient_data',
+      } as any);
+
+      const output = await monitoringWorker.execute({
+        task: 'Verify action plan outcomes',
+      });
+
       expect(output.sourceMode).toBe('insufficient_data');
+      expect(output.data?.status).toBe('insufficient_data');
       expect(output.data?.verifiedActionsCount).toBe(0);
       expect(output.data?.successRatePercent).toBe(0);
       expect(output.findings.some((f) => f.includes('INSUFFICIENT_DATA'))).toBe(
         true
       );
+      expect(
+        output.evidence.some((e) => e.includes('zero recorded outcome records'))
+      ).toBe(true);
       expect(output.executiveVoiceSummary).toContain('INSUFFICIENT_DATA');
     });
   });
