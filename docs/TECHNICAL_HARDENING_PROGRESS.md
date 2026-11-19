@@ -193,7 +193,7 @@
   - `src/context/AuthContext.tsx`: Checked `sessionRes.ok` before attempting `sync-token`.
   - `src/lib/auth/__tests__/phase5-auth-session-hardening.test.ts`: Added 15 comprehensive tests covering all 5 login methods, phone OTP, account linking, collision handling, half-auth rejection, IST staff expiry, customer lifetime, and RLS custom JWT contracts.
 - Compatibility contracts preserved: All 5 login methods (Email/password, Phone OTP, Google, Facebook, password reset), account linking, cookies (`__session`, HttpOnly, Secure, SameSite: lax, scoped to `.ruhvi.in` on prod), MFA preservation, staff 6:00 AM IST daily expiry, customer 5-day session lifetime, Supabase RLS.
-- Fix commit: Pending git commit (Phase 5)
+- Fix commit: `95f6c26f`
 - Tests after fix: `npx jest src/lib/auth/__tests__/phase5-auth-session-hardening.test.ts` (15/15 passed)
 - Regression tests: Full Phase 1-5 suite: `session-lifecycle-contract.test.ts`, `phase5-auth-session-hardening.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase1-truthful-contract.test.ts`, `worker-12-monitoring.test.ts`, `outcomes.test.ts`, `proactive.test.ts`, `brain.test.ts` (101/101 passed), `npm run typecheck` (0 errors).
 - Remaining risk: None; all existing contracts, cookies, and login UX remain 100% backward-compatible.
