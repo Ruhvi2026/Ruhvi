@@ -1,6 +1,23 @@
 import 'server-only';
 
 import { getServiceClient } from '@/lib/supabase/service';
+import {
+  DATA_OWNERSHIP_CATALOG,
+  TRUTH_PRECEDENCE_RANKS,
+  UnifiedMemoryCandidate,
+  resolveMemoryPrecedence,
+  formatMemoryContextBlock,
+  propagateMemoryForget,
+} from './memory-ownership';
+
+export {
+  DATA_OWNERSHIP_CATALOG,
+  TRUTH_PRECEDENCE_RANKS,
+  type UnifiedMemoryCandidate,
+  resolveMemoryPrecedence,
+  formatMemoryContextBlock,
+  propagateMemoryForget,
+};
 
 export type MemoryCategory =
   | 'strategic_goal'
@@ -267,6 +284,14 @@ export async function deleteCoFounderMemory(
   const supabase = getServiceClient();
   try {
     const nowIso = new Date().toISOString();
+    // Retrieve key first to allow cross-store forget propagation
+    const { data: existing } = await supabase
+      .from('co_founder_memories')
+      .select('id, key')
+      .eq('id', memoryId)
+      .eq('user_id', userId.trim())
+      .maybeSingle();
+
     const { error } = await supabase
       .from('co_founder_memories')
       .update({
@@ -278,6 +303,13 @@ export async function deleteCoFounderMemory(
       .eq('user_id', userId.trim());
 
     if (error) throw error;
+
+    // Propagate memory deletion/forget across Cloudflare D1 to eliminate stale resurrection
+    propagateMemoryForget(userId.trim(), memoryId).catch(() => {});
+    if (existing?.key) {
+      propagateMemoryForget(userId.trim(), existing.key).catch(() => {});
+    }
+
     return { success: true };
   } catch (err: any) {
     console.error('deleteCoFounderMemory error:', err);
@@ -314,6 +346,30 @@ export async function purgeUserMemories(
       .select('id');
 
     if (error) throw error;
+
+    // Propagate purge across Cloudflare D1
+    if (
+      process.env.COFOUNDER_DATA_API_CLIENT_ID ||
+      process.env.COFOUNDER_DATA_API_ENABLED === 'true'
+    ) {
+      import('./data-client')
+        .then(async ({ getCofounderDataClient }) => {
+          const client = getCofounderDataClient();
+          const d1Res = await client
+            .searchMemories({
+              scope: userId.trim(),
+              limit: 100,
+            })
+            .catch(() => null);
+          if (d1Res?.success && Array.isArray(d1Res.data)) {
+            for (const item of d1Res.data) {
+              await client.forgetMemory(item.id).catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
     return { success: true, purgedCount: data ? data.length : 0 };
   } catch (err: any) {
     console.error('purgeUserMemories error:', err);

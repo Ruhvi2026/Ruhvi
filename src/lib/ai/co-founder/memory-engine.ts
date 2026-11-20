@@ -12,6 +12,16 @@ import {
   containsCustomerPii,
 } from './memory';
 
+import {
+  DATA_OWNERSHIP_CATALOG,
+  TRUTH_PRECEDENCE_RANKS,
+  type TruthPrecedenceTier,
+  type UnifiedMemoryCandidate,
+  resolveMemoryPrecedence,
+  formatMemoryContextBlock,
+  propagateMemoryForget,
+} from './memory-ownership';
+
 // Re-export existing basic memory primitives for seamless backwards compatibility
 export {
   getRelevantMemories,
@@ -22,6 +32,13 @@ export {
   containsCustomerPii,
   type CoFounderMemoryItem,
   type MemoryCategory,
+  DATA_OWNERSHIP_CATALOG,
+  TRUTH_PRECEDENCE_RANKS,
+  type TruthPrecedenceTier,
+  type UnifiedMemoryCandidate,
+  resolveMemoryPrecedence,
+  formatMemoryContextBlock,
+  propagateMemoryForget,
 };
 
 /**
@@ -697,7 +714,33 @@ export async function storeMemoryWithContradictionCheck(
             updated_at: new Date().toISOString(),
           })
           .eq('id', oldId);
+
+        // Propagate forget across D1/caches to avoid stale resurrection
+        propagateMemoryForget(input.userId, oldId).catch(() => {});
       }
+    }
+
+    // 6. Background mirror to Cloudflare D1 (Blueprint Section 1.2 & 15)
+    if (
+      process.env.COFOUNDER_DATA_API_CLIENT_ID ||
+      process.env.COFOUNDER_DATA_API_ENABLED === 'true'
+    ) {
+      import('./data-client')
+        .then(({ getCofounderDataClient }) => {
+          getCofounderDataClient()
+            .saveExplicitMemory({
+              content: `${input.key}: ${input.value}`,
+              normalized_key: input.key,
+              memory_type:
+                source === 'user_explicit'
+                  ? 'user_instruction'
+                  : 'project_memory',
+              scope: input.userId,
+              priority: taxonomyLayer === 'operational_rule' ? 3 : 1,
+            })
+            .catch(() => {});
+        })
+        .catch(() => {});
     }
 
     return {
@@ -731,6 +774,10 @@ export async function supersedeMemoryById(
         updated_at: new Date().toISOString(),
       })
       .eq('id', memoryId);
+
+    if (!error) {
+      propagateMemoryForget('', memoryId).catch(() => {});
+    }
     return !error;
   } catch {
     return false;

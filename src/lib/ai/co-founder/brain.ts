@@ -8,6 +8,10 @@ import { getRelevantMemories, CoFounderMemoryItem } from './memory';
 import {
   searchSemanticMemories,
   synthesizePrioritizedMemoryContext,
+  resolveMemoryPrecedence,
+  formatMemoryContextBlock,
+  type UnifiedMemoryCandidate,
+  type TruthPrecedenceTier,
 } from './memory-engine';
 import { getActiveProactiveSignals } from './proactive';
 import { getWorkerRosterPromptText } from './workers/registry';
@@ -44,9 +48,12 @@ export async function getCoFounderSystemPrompt(
     options.sessionGoal || 'business overview products catalog orders'
   );
 
-  // 2. Fetch relevant long-term memories using Memory 2.0 Semantic Engine
+  // 2. Fetch relevant long-term memories using Memory 2.0 Semantic Engine & Cloudflare D1
   let memoryBlock = 'LONG-TERM MEMORIES & CONTEXT: None recorded yet.';
   if (options.userId) {
+    const memoryCandidates: UnifiedMemoryCandidate[] = [];
+
+    // 2a. Query Supabase memories
     try {
       const searchQuery =
         options.sessionGoal ||
@@ -57,7 +64,38 @@ export async function getCoFounderSystemPrompt(
         { limit: 8 }
       );
       if (scoredMemories && scoredMemories.length > 0) {
-        memoryBlock = synthesizePrioritizedMemoryContext(scoredMemories);
+        for (const m of scoredMemories) {
+          let tier: TruthPrecedenceTier = 'CONVERSATION_HISTORY';
+          if (m.taxonomyLayer === 'operational_rule') tier = 'OPERATIONAL_RULE';
+          else if (m.taxonomyLayer === 'strategic_goal')
+            tier = 'STRATEGIC_GOAL';
+          else if (m.taxonomyLayer === 'preference')
+            tier = 'FOUNDER_PREFERENCE';
+          else if (
+            m.taxonomyLayer === 'decision' ||
+            m.taxonomyLayer === 'outcome_learning' ||
+            m.taxonomyLayer === 'correction'
+          )
+            tier = 'DECISION_OR_LEARNING';
+
+          memoryCandidates.push({
+            id: m.id,
+            key: m.key,
+            value: m.value,
+            scope: m.userId || options.userId,
+            tier,
+            source:
+              m.source === 'user_explicit'
+                ? 'user_explicit'
+                : 'supabase_postgres',
+            status: m.isActive ? 'active' : 'archived',
+            confidence: m.confidence,
+            importance: m.importance,
+            createdAt: m.createdAt,
+            updatedAt: m.updatedAt,
+            metadata: m.metadata,
+          });
+        }
       } else {
         const legacyMemories = await getRelevantMemories(
           options.userId,
@@ -65,13 +103,32 @@ export async function getCoFounderSystemPrompt(
           5
         );
         if (legacyMemories.length > 0) {
-          memoryBlock =
-            `LONG-TERM STRATEGIC MEMORIES & PREFERENCES:\n` +
-            legacyMemories
-              .map(
-                (m) => `- [${m.category.toUpperCase()}] ${m.key}: ${m.value}`
-              )
-              .join('\n');
+          for (const m of legacyMemories) {
+            let tier: TruthPrecedenceTier = 'CONVERSATION_HISTORY';
+            if (m.category === 'operational_rule') tier = 'OPERATIONAL_RULE';
+            else if (m.category === 'strategic_goal') tier = 'STRATEGIC_GOAL';
+            else if (m.category === 'business_preference')
+              tier = 'FOUNDER_PREFERENCE';
+            else if (m.category === 'decision' || m.category === 'correction')
+              tier = 'DECISION_OR_LEARNING';
+
+            memoryCandidates.push({
+              id: m.id || m.key,
+              key: m.key,
+              value: m.value,
+              scope: m.userId || options.userId,
+              tier,
+              source:
+                m.source === 'user_explicit'
+                  ? 'user_explicit'
+                  : 'supabase_postgres',
+              status: m.isActive !== false ? 'active' : 'archived',
+              confidence: m.confidence,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              metadata: m.metadata,
+            });
+          }
         }
       }
     } catch {
@@ -82,13 +139,32 @@ export async function getCoFounderSystemPrompt(
           5
         );
         if (legacyMemories.length > 0) {
-          memoryBlock =
-            `LONG-TERM STRATEGIC MEMORIES & PREFERENCES:\n` +
-            legacyMemories
-              .map(
-                (m) => `- [${m.category.toUpperCase()}] ${m.key}: ${m.value}`
-              )
-              .join('\n');
+          for (const m of legacyMemories) {
+            let tier: TruthPrecedenceTier = 'CONVERSATION_HISTORY';
+            if (m.category === 'operational_rule') tier = 'OPERATIONAL_RULE';
+            else if (m.category === 'strategic_goal') tier = 'STRATEGIC_GOAL';
+            else if (m.category === 'business_preference')
+              tier = 'FOUNDER_PREFERENCE';
+            else if (m.category === 'decision' || m.category === 'correction')
+              tier = 'DECISION_OR_LEARNING';
+
+            memoryCandidates.push({
+              id: m.id || m.key,
+              key: m.key,
+              value: m.value,
+              scope: m.userId || options.userId,
+              tier,
+              source:
+                m.source === 'user_explicit'
+                  ? 'user_explicit'
+                  : 'supabase_postgres',
+              status: m.isActive !== false ? 'active' : 'archived',
+              confidence: m.confidence,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              metadata: m.metadata,
+            });
+          }
         }
       } catch (legacyErr: any) {
         console.warn(
@@ -98,7 +174,8 @@ export async function getCoFounderSystemPrompt(
       }
     }
 
-    // Query Cloudflare D1 persistent instructions if enabled (RSI Phase 2 & 11)
+    // 2b. Query Cloudflare D1 persistent instructions if enabled (Finding F-08 & Blueprint Section 1.2)
+    let d1Status: 'healthy' | 'unavailable' | 'unconfigured' = 'unconfigured';
     if (
       process.env.COFOUNDER_DATA_API_CLIENT_ID ||
       process.env.COFOUNDER_DATA_API_ENABLED === 'true'
@@ -108,27 +185,64 @@ export async function getCoFounderSystemPrompt(
         const d1Memories = await getCofounderDataClient().searchMemories({
           type: 'user_instruction',
           scope: options.userId || 'global',
-          limit: 5,
+          limit: 10,
         });
-        if (
-          d1Memories.success &&
-          Array.isArray(d1Memories.data) &&
-          d1Memories.data.length > 0
-        ) {
-          const d1Block = d1Memories.data
-            .map((m: any) => `- [ACTIVE OWNER INSTRUCTION] ${m.content}`)
-            .join('\n');
-          memoryBlock = memoryBlock.includes('None recorded yet')
-            ? d1Block
-            : `${memoryBlock}\n${d1Block}`;
+        if (d1Memories.success && Array.isArray(d1Memories.data)) {
+          d1Status = 'healthy';
+          for (const item of d1Memories.data) {
+            const isUserScoped =
+              Boolean(options.userId) && item.scope === options.userId;
+            const tier: TruthPrecedenceTier = isUserScoped
+              ? 'OWNER_INSTRUCTION_USER_SCOPED'
+              : 'OWNER_INSTRUCTION_GLOBAL';
+
+            const normKey =
+              item.normalized_key ||
+              (item.content && item.content.includes(':')
+                ? item.content.split(':')[0].trim()
+                : 'instruction');
+
+            memoryCandidates.push({
+              id: item.id || `d1_${Math.random().toString(36).slice(2, 8)}`,
+              key: normKey,
+              value: item.content,
+              scope: item.scope || 'global',
+              tier,
+              source: 'cloudflare_d1',
+              status: item.status || 'active',
+              confidence: item.confidence ?? 1.0,
+              importance: item.priority ? Number(item.priority) : 5,
+              createdAt: item.created_at || new Date().toISOString(),
+              updatedAt:
+                item.updated_at || item.created_at || new Date().toISOString(),
+              metadata: item.metadata,
+            });
+          }
+        } else {
+          d1Status = 'unavailable';
+          console.warn(
+            '[Co-Founder Brain] Cloudflare D1 persistent memories query failed (degraded):',
+            d1Memories.error || 'unknown error'
+          );
         }
       } catch (d1Err: any) {
+        d1Status = 'unavailable';
         console.warn(
           '[Co-Founder Brain] Cloudflare D1 persistent memories retrieval failed (degraded):',
           d1Err?.message || 'unknown error'
         );
       }
     }
+
+    // 2c. Resolve deterministic memory precedence across Supabase and Cloudflare D1
+    const resolution = resolveMemoryPrecedence(memoryCandidates, {
+      userId: options.userId,
+    });
+
+    memoryBlock = formatMemoryContextBlock(resolution.activeMemories, {
+      d1Status,
+      channel,
+    });
   }
 
   let proactiveSignals: any[] = [];
@@ -275,7 +389,10 @@ ${getWorkerRosterPromptText()}
    - Festive Demand Forecasting: Use 'forecast_festive_demand' to project surge multipliers for Indian shopping occasions (Akshaya Tritiya, Karwa Chauth, Dhanteras, Diwali, Wedding Season), artisan workshop lead times, and capital requirements.
    - Dynamic AOV Bundles: Use 'recommend_aov_bundles' to formulate high-converting matching jewellery bundles (e.g. Necklaces + Earrings, Rings + Bangles) with margin preservation and projected basket lift.
 11. HIERARCHICAL MEMORY 2.0 & TRUTH HIERARCHY:
-   - Priority Order: Live Store Verified Data > Approved Operational Rules > Strategic Goals > Founder Preferences > Historical Memory.
+   - Priority Order: Live Store Verified Data (Supabase) > Active Owner Instructions (Cloudflare D1 / Scoped Directives) > Approved Operational Rules > Strategic Goals > Founder Preferences > Historical Memory.
+   - Live Store Verified Data (Supabase Postgres) is always the single source of truth for products, stock, orders, invoices, and customer balances. Co-Founder must NEVER treat cached or external memory as the source of truth for stock quantities, order states, or payments.
+   - User-specific instructions strictly override global templates or older contradictory memories.
+   - Any deleted, archived, or superseded instruction is permanently invalidated and must never be resurrected.
    - Use 'search_co_founder_memory' to perform hybrid semantic retrieval across operational constraints, strategic milestones, brand preferences, and outcome learnings.
    - Use 'store_co_founder_memory' to record explicit founder decisions, policies, and targets with automated semantic contradiction detection and superseding.
    - Use 'extract_session_learnings' to distill high-signal business takeaways and corrections from the conversation turn history.

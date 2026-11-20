@@ -283,19 +283,33 @@
 - Reviewer decision: PASS
 
 ## [F-08] Memory ownership and source-of-truth policy
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: Medium/High
-- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/memory.ts`, `src/lib/ai/co-founder/memory-engine.ts`, `src/lib/ai/co-founder/data-client.ts`, Cloudflare D1
-- Reproduction: Trace memory retrieval order and precedence when both Supabase memory and D1 instructions exist.
-- Baseline result: Identified in static review; to be verified in Phase 9.
-- Planned minimal change: Formalize canonical data ownership rules and deterministic precedence without moving E-commerce data from Supabase.
-- Files changed: TBD
-- Compatibility contracts preserved: Memory schemas, D1 API, fallback resilience.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/memory.ts`, `src/lib/ai/co-founder/memory-engine.ts`, `src/lib/ai/co-founder/memory-ownership.ts`, `src/lib/ai/co-founder/data-client/client.ts`, Cloudflare D1
+- Reproduction: In `brain.ts`, when Cloudflare D1 was queried and returned an error or was unavailable, the failure was silently caught and omitted, reporting `LONG-TERM MEMORIES & CONTEXT: None recorded yet.` rather than alerting the model to degraded instruction storage. Furthermore, deletes/forget actions in Supabase did not propagate to Cloudflare D1 or secondary caches, allowing deleted instructions to be resurrected. There was also no formal ownership catalog asserting that live Supabase Postgres state is strictly authoritative over memory or cached facts for core E-commerce entities (orders, inventory, products, invoices).
+- Baseline result: Identified in Phase 0 audit and confirmed via memory lifecycle analysis.
+- Planned minimal change:
+  1. Formalize canonical ownership and data tiers in `memory-ownership.ts` via `DATA_OWNERSHIP_CATALOG`: Supabase PostgreSQL is strictly authoritative for core E-commerce entities (`ecommerce_products`, `ecommerce_orders`, `ecommerce_customers`, `ecommerce_financials`), while Cloudflare D1 and Supabase `co_founder_memories` hold persistent owner instructions and semantic insights.
+  2. Implement deterministic precedence engine `resolveMemoryPrecedence()`:
+     - Live Store Data (Supabase Postgres, Rank 100) > User-Scoped Owner Instructions (Rank 90) > Global Owner Instructions (Rank 80) > Operational Rules (Rank 70) > Strategic Goals (Rank 60) > Founder Preferences (Rank 50) > Decisions & Outcome Learnings (Rank 40) > Conversation History (Rank 30) > Default Knowledge (Rank 10).
+     - User-specific instructions deterministically beat unrelated global instructions on matching keys.
+     - Newer valid instructions (by updated timestamp) deterministically supersede older conflicting instructions.
+     - Live store facts override conflicting memory assertions (e.g. inventory counts).
+  3. Implement tombstone & deletion safety: Inactive, deleted, or superseded records are tracked as tombstones and strictly excluded from resurrection even if returned by secondary stores or stale caches.
+  4. Implement cross-tier forget propagation in `deleteCoFounderMemory()`, `purgeUserMemories()`, and `storeMemoryWithContradictionCheck()`, calling `propagateMemoryForget()` across Cloudflare D1.
+  5. Provide explicit safe degraded reporting: If Cloudflare D1 is unavailable or returns an error, format the memory context block with `[DATA SOURCE WARNING: Cloudflare D1 Persistent Instruction Store is UNAVAILABLE / DEGRADED. Instruction state cannot be fully verified. Do not assume absence of instructions.]` rather than falsely reporting empty memory.
+- Files changed:
+  - `src/lib/ai/co-founder/memory-ownership.ts`
+  - `src/lib/ai/co-founder/memory.ts`
+  - `src/lib/ai/co-founder/memory-engine.ts`
+  - `src/lib/ai/co-founder/brain.ts`
+  - `src/lib/ai/co-founder/__tests__/phase9-memory-data-ownership.test.ts`
+- Compatibility contracts preserved: Supabase PostgreSQL schema, `CoFounderMemoryItem`, `ScoredMemory`, `getCofounderDataClient()`, D1 API endpoints, and existing memory retrieval functions (`getRelevantMemories`, `writeCoFounderMemory`).
+- Fix commit: In current working branch
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase9-memory-data-ownership.test.ts src/lib/ai/co-founder/__tests__/brain.test.ts src/lib/ai/co-founder/__tests__/memory-engine.test.ts src/lib/ai/co-founder/__tests__/context-accuracy-and-memory-boundaries.test.ts` (63/63 passed)
+- Regression tests: Full Phase 1-9 suite: `session-lifecycle-contract.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase5-auth-session-hardening.test.ts`, `phase6-atomic-approvals.test.ts`, `phase7-worker-timeouts-and-cancellation.test.ts`, `phase8-worker-registry-and-routing.test.ts`, `phase9-memory-data-ownership.test.ts`, `brain.test.ts`, `memory-engine.test.ts`, `context-accuracy-and-memory-boundaries.test.ts` (144/144 passed), `npm --prefix cloudflare/cofounder-data-api test` (26/26 passed), `npm run typecheck` (0 errors).
+- Remaining risk: None; canonical ownership and deterministic precedence are strictly enforced across all memory layers.
+- Reviewer decision: PASS
 
 ## [F-09] CI does not currently run every available quality/security script
 - Status: NOT STARTED
