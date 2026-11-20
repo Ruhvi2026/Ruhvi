@@ -10,6 +10,7 @@ import {
   synthesizePrioritizedMemoryContext,
 } from './memory-engine';
 import { getActiveProactiveSignals } from './proactive';
+import { getWorkerRosterPromptText } from './workers/registry';
 
 export interface CoFounderContextOptions {
   userId?: string;
@@ -259,22 +260,7 @@ CO-FOUNDER ADVISOR, ANALYST, STRATEGIST & EXECUTION AGENT PROTOCOL:
    - Use 'get_action_lifecycle_status' to inspect operational status.
    - Use 'verify_action_outcome' to evaluate post-execution performance against live database metrics. Strictly refuse premature declarations of victory while measurement windows remain active.
    - Use 'get_closed_loop_analytics' to review aggregate execution success rates, regressions, and conflicts across the organization.
-9. AI WORKER ORCHESTRATION (THE 14 SPECIALIZED AI AGENT WORKERS):
-   - You are the Owner, Manager, and Orchestrator of 14 specialized AI Agent Workers:
-     1. Analytics & Performance Worker ('worker_analytics_performance')
-     2. Marketing Worker ('worker_marketing')
-     3. SEO Worker ('worker_seo')
-     4. Product Worker ('worker_product')
-     5. Competitor Research Worker ('worker_competitor_research')
-     6. Sales & Conversion Worker ('worker_sales_conversion')
-     7. Customer Support Worker ('worker_customer_support')
-     8. Content / Blog Worker ('worker_content_blog')
-     9. Inventory Worker ('worker_inventory')
-     10. Review & Feedback Worker ('worker_review_feedback')
-     11. Execution Worker ('worker_execution') [STRICT HUMAN APPROVAL REQUIRED]
-     12. Monitoring & Verification Worker ('worker_monitoring_verification')
-      13. Orders & Logistics Worker ('worker_orders_logistics')
-      14. Accounts & Tax Compliance Worker ('worker_accounts_tax') [GST, Invoicing, ITC, Cash Book, Income Tax]
+${getWorkerRosterPromptText()}
    - Dynamically assign tasks to these workers using 'dispatch_worker_task'.
    - HUMANIZER QUALITY MANDATE FOR CONTENT & MARKETING WORKERS: All drafted prose, blog posts, and customer copy must adhere to Humanizer anti-AI standards: zero model buzzwords ("delve", "tapestry", "testament", "seamless", "elevate"), no dramatic one-line closers ("let that sink in"), no artificial triads, and authentic luxury jewellery craftsmanship voice.
    - SCRAPLING RESEARCH MANDATE FOR COMPETITOR WORKER: When auditing competitor websites, jewelry pricing, or promotions, utilize Scrapling adaptive parsing and stealth anti-bot bypass to extract clean AI-targeted Markdown while strictly separating verified store data from assumptions.
@@ -996,7 +982,7 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
   {
     name: 'dispatch_worker_task',
     description:
-      'Assign an operational or analytical task to one of the 14 specialized AI Agent Workers under the AI Co-Founder (or use "auto" to dynamically route). Workers: Analytics, Marketing, SEO, Product, Competitor Research, Sales & Conversion, Customer Support, Content/Blog, Inventory, Review/Feedback, Execution, Monitoring/Verification, Orders & Logistics, Accounts & Tax Compliance.',
+      'Assign an operational or analytical task to one of the 16 specialized AI Agent Workers under the AI Co-Founder (or use "auto" to dynamically route). Workers: Analytics, Marketing, SEO, Product, Competitor Research, Sales & Conversion, Customer Support, Content/Blog, Inventory, Review/Feedback, Execution, Monitoring/Verification, Orders & Logistics, Accounts & Tax Compliance, Performance Intelligence, Security Intelligence.',
     parameters: {
       type: 'OBJECT',
       required: ['task'],
@@ -1004,7 +990,7 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
         worker_id: {
           type: 'STRING',
           description:
-            'Target worker ID ("auto", "worker_analytics_performance", "worker_marketing", "worker_seo", "worker_product", "worker_competitor_research", "worker_sales_conversion", "worker_customer_support", "worker_content_blog", "worker_inventory", "worker_review_feedback", "worker_execution", "worker_monitoring_verification", "worker_orders_logistics", "worker_accounts_tax")',
+            'Target worker ID ("auto", "worker_analytics_performance", "worker_marketing", "worker_seo", "worker_product", "worker_competitor_research", "worker_sales_conversion", "worker_customer_support", "worker_content_blog", "worker_inventory", "worker_review_feedback", "worker_execution", "worker_monitoring_verification", "worker_orders_logistics", "worker_accounts_tax", "worker_performance_intelligence", "worker_security_intelligence")',
         },
         task: {
           type: 'STRING',
@@ -1027,7 +1013,7 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
   {
     name: 'get_worker_statuses',
     description:
-      'List the operational status, role, priority, and responsibilities of all 14 specialized AI Agent Workers.',
+      'List the operational status, role, priority, and responsibilities of all 16 specialized AI Agent Workers.',
     parameters: {
       type: 'OBJECT',
       properties: {},
@@ -1461,7 +1447,7 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
   {
     name: 'consult_specialist_worker',
     description:
-      'Consult a dedicated specialist AI worker (e.g., marketing, seo, analytics, product, competitor, customer_support, content, inventory, review, execution, monitoring, orders_logistics, accounts_tax) to retrieve domain-specific intelligence, analysis, and recommendations.',
+      'Consult a dedicated specialist AI worker (e.g., marketing, seo, analytics, product, competitor, customer_support, content, inventory, review, execution, monitoring, orders_logistics, accounts_tax, performance_intelligence, security_intelligence) to retrieve domain-specific intelligence, analysis, and recommendations.',
     parameters: {
       type: 'OBJECT',
       required: ['targetWorkerId', 'task'],
@@ -1469,7 +1455,7 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
         targetWorkerId: {
           type: 'STRING',
           description:
-            'Target worker ID or alias to consult (e.g. "worker_analytics_performance", "worker_marketing", "worker_seo", "worker_inventory", "worker_orders_logistics", "worker_accounts_tax", "competitor", "seo", "analytics", "marketing", "logistics", etc.)',
+            'Target worker ID or alias to consult (e.g. "worker_analytics_performance", "worker_marketing", "worker_seo", "worker_inventory", "worker_orders_logistics", "worker_accounts_tax", "worker_performance_intelligence", "worker_security_intelligence", "security", "auditor", "competitor", "seo", "analytics", "marketing", "logistics", etc.)',
         },
         task: {
           type: 'STRING',

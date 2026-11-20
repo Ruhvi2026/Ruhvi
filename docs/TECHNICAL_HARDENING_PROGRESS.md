@@ -258,19 +258,29 @@
 - Reviewer decision: PASS
 
 ## [F-07] Worker registry and Brain prompt count are inconsistent
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: Medium/High
-- Evidence: `src/lib/ai/co-founder/workers/types.ts`, `src/lib/ai/co-founder/workers/registry.ts`, `src/lib/ai/co-founder/workers/index.ts`, `src/lib/ai/co-founder/brain.ts`
-- Reproduction: Compare 16 registered workers in registry vs 14 workers listed in static Brain system prompt.
-- Baseline result: Confirmed in Phase 0 inventory (16 registered in `WorkerRegistry`, 14 hardcoded in prompt text).
-- Planned minimal change: Derive prompt worker roster dynamically from authoritative `WorkerRegistry` definitions, preserving all 16 workers and aliases.
-- Files changed: TBD
-- Compatibility contracts preserved: All 16 worker IDs, aliases, dispatch routing.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/brain.ts`, `src/lib/ai/co-founder/workers/registry.ts`, `src/lib/ai/co-founder/workers/dispatcher.ts`, `src/lib/ai/co-founder/workforce/types.ts`
+- Reproduction: In `brain.ts`, system prompt section 9 statically asserted "THE 14 SPECIALIZED AI AGENT WORKERS" and omitted `worker_performance_intelligence` and `worker_security_intelligence`. Similarly, tool parameter definitions in `dispatch_worker_task` and `get_worker_statuses` hardcoded 14 workers. `dispatcher.ts` JSDoc stated 14 workers even though 16 were registered. Ambiguous tasks lacked explicit Bengali/Banglish/Hindi keyword matching across new workers.
+- Baseline result: Confirmed in Phase 0 inventory and reproduced in static text mismatch.
+- Planned minimal change:
+  1. Authoritatively generate the worker roster prompt section via `getWorkerRosterPromptText()` dynamically derived from `workerRegistry.getAllDefinitions()`, synchronizing all 16 workers, names, IDs, and special suffixes.
+  2. Update tool definitions in `brain.ts` for `dispatch_worker_task`, `get_worker_statuses`, and `consult_specialist_worker` to encompass all 16 workers.
+  3. Expand `findWorkerForTask()` with comprehensive English, Bengali, and Banglish keyword routing across all 16 workers.
+  4. Ensure unknown or ambiguous tasks safely default to read-only `analyticsWorker` without risk of unauthorized mutations.
+  5. Add `dispatchTelemetry` with `selectedWorkerId`, `routingReason`, and `routingConfidence` in `DispatchResponse`.
+- Files changed:
+  - `src/lib/ai/co-founder/workers/registry.ts`
+  - `src/lib/ai/co-founder/brain.ts`
+  - `src/lib/ai/co-founder/workers/dispatcher.ts`
+  - `src/lib/ai/co-founder/workforce/types.ts`
+  - `src/lib/ai/co-founder/__tests__/phase8-worker-registry-and-routing.test.ts`
+- Compatibility contracts preserved: All 16 worker IDs, aliases, dispatch routing, zero-write fallback.
+- Fix commit: In current working branch
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase8-worker-registry-and-routing.test.ts src/lib/ai/co-founder/__tests__/brain.test.ts` (16/16 passed)
+- Regression tests: Full Phase 1-8 suite: `phase1-truthful-contract.test.ts`, `session-lifecycle-contract.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase5-auth-session-hardening.test.ts`, `phase6-atomic-approvals.test.ts`, `phase7-worker-timeouts-and-cancellation.test.ts`, `phase8-worker-registry-and-routing.test.ts` (81/81 passed), `npm run typecheck` (0 errors).
+- Remaining risk: None; all 16 workers are synchronized across model prompt, tool definitions, dispatcher, and registry.
+- Reviewer decision: PASS
 
 ## [F-08] Memory ownership and source-of-truth policy
 - Status: NOT STARTED

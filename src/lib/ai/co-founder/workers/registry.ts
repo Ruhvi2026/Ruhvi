@@ -140,7 +140,10 @@ export class WorkerRegistry {
     if (
       text.includes('execute approved') ||
       text.includes('run approval') ||
-      text.includes('apply change')
+      text.includes('apply change') ||
+      text.includes('approved action') ||
+      text.includes('অনুমোদিত') ||
+      text.includes('এগজিকিউট')
     ) {
       return executionWorker;
     }
@@ -149,7 +152,9 @@ export class WorkerRegistry {
       text.includes('verify outcome') ||
       text.includes('check regression') ||
       text.includes('measure result') ||
-      text.includes('monitor change')
+      text.includes('monitor change') ||
+      text.includes('ফলাফল যাচাই') ||
+      text.includes('ক্লোজড লুপ')
     ) {
       return monitoringWorker;
     }
@@ -161,7 +166,10 @@ export class WorkerRegistry {
       text.includes('worker score') ||
       text.includes('kpi audit') ||
       text.includes('workforce audit') ||
-      text.includes('audit worker')
+      text.includes('audit worker') ||
+      text.includes('ওয়ার্কার পারফরম্যান্স') ||
+      text.includes('স্টাফ অডিট') ||
+      text.includes('কর্মী মূল্যায়ন')
     ) {
       return performanceIntelligenceWorker;
     }
@@ -179,7 +187,10 @@ export class WorkerRegistry {
       text.includes('malware') ||
       text.includes('exploit') ||
       text.includes('brute force') ||
-      text.includes('tampering')
+      text.includes('tampering') ||
+      text.includes('সিকিউরিটি') ||
+      text.includes('নিরাপত্তা') ||
+      text.includes('সাইবার থ্রেট')
     ) {
       return securityIntelligenceWorker;
     }
@@ -190,6 +201,8 @@ export class WorkerRegistry {
       text.includes('competition') ||
       text.includes('giva') ||
       text.includes('palmonas') ||
+      text.includes('প্রতিযোগী') ||
+      text.includes('কম্পিটিটর') ||
       text.includes('http://') ||
       text.includes('https://')
     ) {
@@ -201,7 +214,10 @@ export class WorkerRegistry {
       text.includes('meta description') ||
       text.includes('keyword') ||
       text.includes('schema') ||
-      text.includes('google search')
+      text.includes('google search') ||
+      text.includes('এসইও') ||
+      text.includes('কীওয়ার্ড') ||
+      text.includes('সার্চ র‍্যাংক')
     ) {
       return seoWorker;
     }
@@ -211,7 +227,11 @@ export class WorkerRegistry {
       text.includes('inventory') ||
       text.includes('reorder') ||
       text.includes('warehouse') ||
-      text.includes('out of stock')
+      text.includes('out of stock') ||
+      text.includes('স্টক') ||
+      text.includes('ইনভেন্টরি') ||
+      text.includes('মজুত') ||
+      text.includes('মাল আছে')
     ) {
       return inventoryWorker;
     }
@@ -221,7 +241,12 @@ export class WorkerRegistry {
       text.includes('ticket') ||
       text.includes('complaint') ||
       text.includes('customer query') ||
-      text.includes('tracking delay')
+      text.includes('tracking delay') ||
+      text.includes('সাপোর্ট') ||
+      text.includes('অভিযোগ') ||
+      text.includes('কমপ্লেইন্ট') ||
+      text.includes('কাস্টমার কেয়ার') ||
+      text.includes('টিকেট')
     ) {
       return customerSupportWorker;
     }
@@ -231,7 +256,11 @@ export class WorkerRegistry {
       text.includes('rating') ||
       text.includes('feedback') ||
       text.includes('star') ||
-      text.includes('defect')
+      text.includes('defect') ||
+      text.includes('রিভিউ') ||
+      text.includes('রেটিং') ||
+      text.includes('ফিডব্যাক') ||
+      text.includes('গ্রাহক মতামত')
     ) {
       return reviewWorker;
     }
@@ -240,7 +269,10 @@ export class WorkerRegistry {
       text.includes('blog') ||
       text.includes('article') ||
       text.includes('editorial') ||
-      text.includes('write post')
+      text.includes('write post') ||
+      text.includes('ব্লগ') ||
+      text.includes('আর্টিকেল') ||
+      text.includes('কনটেন্ট')
     ) {
       return contentWorker;
     }
@@ -294,10 +326,13 @@ export class WorkerRegistry {
       text.includes('transit') ||
       text.includes('return') ||
       text.includes('call remark') ||
+      text.includes('tracking') ||
       text.includes('ফেইল্ড') ||
       text.includes('ডেলিভারি') ||
       text.includes('অর্ডার') ||
-      text.includes('রিটার্ন')
+      text.includes('রিটার্ন') ||
+      text.includes('কুরিয়ার') ||
+      text.includes('ট্র্যাকিং')
     ) {
       return ordersLogisticsWorker;
     }
@@ -309,7 +344,9 @@ export class WorkerRegistry {
       text.includes('store performance') ||
       text.includes('traffic and') ||
       text.includes('revenue and') ||
-      text.includes('sales volume')
+      text.includes('sales volume') ||
+      text.includes('অ্যানালিটিক্স') ||
+      text.includes('মেট্রিক্স')
     ) {
       return analyticsWorker;
     }
@@ -319,7 +356,10 @@ export class WorkerRegistry {
       text.includes('checkout drop') ||
       text.includes('cart abandonment') ||
       text.includes('conversion rate') ||
-      text.includes('cro')
+      text.includes('cro') ||
+      text.includes('কনভার্সন') ||
+      text.includes('ড্রপ অফ') ||
+      text.includes('কার্ট')
     ) {
       return salesConversionWorker;
     }
@@ -330,7 +370,10 @@ export class WorkerRegistry {
       text.includes('marketing') ||
       text.includes('creative') ||
       text.includes('video reel') ||
-      text.includes('hook')
+      text.includes('hook') ||
+      text.includes('মার্কেটিং') ||
+      text.includes('বিজ্ঞাপন') ||
+      text.includes('ক্যাম্পেইন')
     ) {
       return marketingWorker;
     }
@@ -340,14 +383,42 @@ export class WorkerRegistry {
       text.includes('description') ||
       text.includes('product detail') ||
       text.includes('merchandis') ||
-      text.includes('sku')
+      text.includes('sku') ||
+      text.includes('পণ্য') ||
+      text.includes('ক্যাটালগ')
     ) {
       return productWorker;
     }
 
-    // Default to store analytics & performance
+    // Default to store analytics & performance (safe read-only worker)
     return analyticsWorker;
   }
 }
 
 export const workerRegistry = new WorkerRegistry();
+
+/**
+ * Authoritatively generates the AI Worker roster prompt section directly from the WorkerRegistry (16 Workers).
+ */
+export function getWorkerRosterPromptText(): string {
+  const definitions = workerRegistry.getAllDefinitions();
+  const workerLines = definitions.map((def, idx) => {
+    let suffix = '';
+    if (def.id === 'worker_execution') {
+      suffix = ' [STRICT HUMAN APPROVAL REQUIRED]';
+    } else if (def.id === 'worker_accounts_tax') {
+      suffix = ' [GST, Invoicing, ITC, Cash Book, Income Tax]';
+    } else if (def.id === 'worker_performance_intelligence') {
+      suffix = ' [Staff KPI Audit, Workforce Performance & Benchmarking]';
+    } else if (def.id === 'worker_security_intelligence') {
+      suffix = ' [Threat Defense, Vulnerability Scanning, Security Audit]';
+    }
+    return `     ${idx + 1}. ${def.name} ('${def.id}')${suffix}`;
+  });
+
+  return [
+    `9. AI WORKER ORCHESTRATION (THE ${definitions.length} SPECIALIZED AI AGENT WORKERS):`,
+    `   - You are the Owner, Manager, and Orchestrator of ${definitions.length} specialized AI Agent Workers:`,
+    ...workerLines,
+  ].join('\n');
+}

@@ -32,6 +32,11 @@ export interface DispatchResponse {
     pendingApprovalId?: string;
   };
   summaryForVoice: string;
+  dispatchTelemetry?: {
+    selectedWorkerId: WorkerId;
+    routingReason: string;
+    routingConfidence: string;
+  };
 }
 
 /**
@@ -48,14 +53,25 @@ export async function dispatchWorkerTask(
 ): Promise<DispatchResponse> {
   // 1. Resolve target worker (explicit ID vs dynamic semantic routing)
   let worker = workerRegistry.getWorker(workerIdOrQuery as WorkerId);
+  let routingReason: string = 'explicit_id';
+  let routingConfidence: string = 'high';
 
-  if (!worker) {
+  if (worker) {
+    if (worker.id !== workerIdOrQuery) {
+      routingReason = 'alias';
+    }
+  } else {
     // Dynamic routing based on task text
-    worker = workerRegistry.findWorkerForTask(
+    const query =
       workerIdOrQuery === 'auto'
         ? input.task
-        : `${workerIdOrQuery} ${input.task}`
-    );
+        : `${workerIdOrQuery} ${input.task}`;
+    worker = workerRegistry.findWorkerForTask(query);
+    const isFallback =
+      worker.id === 'worker_analytics_performance' &&
+      !query.toLowerCase().includes('analytic');
+    routingReason = isFallback ? 'default_fallback' : 'semantic_keyword';
+    routingConfidence = isFallback ? 'fallback' : 'medium';
   }
 
   // 2. Execute assigned task on worker with performance instrumentation
@@ -259,11 +275,16 @@ export async function dispatchWorkerTask(
     result,
     coFounderAnalysis,
     summaryForVoice,
+    dispatchTelemetry: {
+      selectedWorkerId: worker.id,
+      routingReason,
+      routingConfidence,
+    },
   };
 }
 
 /**
- * Returns complete operational register of all 14 AI Agent Workers
+ * Returns complete operational register of all 16 AI Agent Workers
  * Returns truthful REGISTERED state per Section 5.5 / WF-GAP-016
  */
 export function getWorkerRegistryStatus() {

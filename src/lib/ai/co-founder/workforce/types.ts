@@ -6,7 +6,7 @@ import { WorkerId } from '../workers/types';
  * -----------------------------------------------------------------------------
  * RUHVI AI CO-FOUNDER — AUTONOMOUS WORKER WORKFORCE CONTRACTS
  * -----------------------------------------------------------------------------
- * Governed execution lifecycle for 14 specialist workers under Co-Founder supervision.
+ * Governed execution lifecycle for 16 specialist workers under Co-Founder supervision.
  */
 
 export type { WorkerId };
