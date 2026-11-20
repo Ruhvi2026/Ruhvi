@@ -130,18 +130,20 @@ export class WorkerCollaborationGateway {
 
     // Guard 5: Timeout wrapper with cooperative cancellation (Section 5.4 & F-06)
     const abortController = new AbortController();
+    const abortHandler = () => {
+      abortController.abort(request.signal?.reason);
+    };
+
     if (request.signal) {
-      request.signal.addEventListener(
-        'abort',
-        () => {
-          abortController.abort(request.signal?.reason);
-        },
-        { once: true }
-      );
+      request.signal.addEventListener('abort', abortHandler, { once: true });
     }
 
     let isTimedOut = false;
     let timer: NodeJS.Timeout | undefined;
+    let initialAuditPromise: Promise<{
+      auditStatus: 'persisted' | 'unavailable';
+      error?: string;
+    }> | null = null;
 
     try {
       const sanitizedContext = redactSensitiveObject(request.context || {});
@@ -157,10 +159,13 @@ export class WorkerCollaborationGateway {
       });
 
       // Post-timeout reconciliation hook: if worker ignores cancellation or finishes late,
-      // truthfully reconcile the outcome in durable records
+      // truthfully reconcile the outcome in durable records AFTER the timeout record is persisted
       taskPromise.then(
         async (lateOutput) => {
           if (isTimedOut && lateOutput) {
+            if (initialAuditPromise) {
+              await initialAuditPromise.catch(() => {});
+            }
             await WorkerCollaborationGateway.reconcileLateCompletion(
               request,
               canonicalRequesterId,
@@ -186,7 +191,33 @@ export class WorkerCollaborationGateway {
         }
       });
 
-      const output = await Promise.race([taskPromise, timeoutPromise]);
+      const cancelPromise = new Promise<never>((_, reject) => {
+        const handleAbort = () => {
+          if (isTimedOut) return; // Ignore abort triggered by timeout!
+          const reason = abortController.signal.reason;
+          const msg =
+            typeof reason === 'string'
+              ? reason
+              : reason?.message || 'Consultation cancelled by signal';
+          const err = new Error(msg);
+          err.name = 'AbortError';
+          reject(err);
+        };
+
+        if (abortController.signal.aborted) {
+          handleAbort();
+        } else {
+          abortController.signal.addEventListener('abort', handleAbort, {
+            once: true,
+          });
+        }
+      });
+
+      const output = await Promise.race([
+        taskPromise,
+        timeoutPromise,
+        cancelPromise,
+      ]);
       if (timer) clearTimeout(timer);
 
       if (isTimedOut) {
@@ -205,14 +236,13 @@ export class WorkerCollaborationGateway {
       );
 
       // Await durable audit write
-      await this.logCollaboration(
+      initialAuditPromise = this.logCollaboration(
         request,
         canonicalRequesterId,
         canonicalTargetId,
         result
-      ).catch((err) =>
-        console.warn('[WorkerCollaborationGateway] Audit log error:', err)
       );
+      await initialAuditPromise;
 
       return result;
     } catch (err: any) {
@@ -227,27 +257,37 @@ export class WorkerCollaborationGateway {
           ? 'cancelled'
           : 'failed';
 
+      const errorMsg = isTimeout
+        ? `Consultation timed out after ${timeoutMs}ms`
+        : err.message;
+
       const result = this.buildResult(
         request,
         status,
         [],
         [],
         [],
-        err.message,
+        errorMsg,
         startedAt,
         depth,
-        err.message
+        errorMsg
       );
 
-      // Await durable audit write
-      await this.logCollaboration(
+      // Await durable audit write and store promise for late reconciliation
+      initialAuditPromise = this.logCollaboration(
         request,
         canonicalRequesterId,
         canonicalTargetId,
         result
-      ).catch(() => {});
+      );
+      await initialAuditPromise;
 
       return result;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (request.signal) {
+        request.signal.removeEventListener('abort', abortHandler);
+      }
     }
   }
 
@@ -289,7 +329,7 @@ export class WorkerCollaborationGateway {
     requesterId: string,
     targetWorkerId: string,
     result: WorkerConsultationResult
-  ) {
+  ): Promise<{ auditStatus: 'persisted' | 'unavailable'; error?: string }> {
     try {
       const supabase = getServiceClient();
       const dbStatus =
@@ -297,24 +337,74 @@ export class WorkerCollaborationGateway {
           ? 'completed'
           : result.status === 'timeout'
             ? 'timeout'
-            : 'failed';
+            : result.status === 'cancelled'
+              ? 'cancelled'
+              : result.status === 'rejected'
+                ? 'rejected'
+                : 'failed';
 
       const cleanTask = redactSensitiveData(request.task);
       const cleanFindings = Array.isArray(result.findings)
         ? result.findings.map((f) => redactSensitiveData(String(f)))
         : result.findings;
 
-      await supabase.from('co_founder_worker_collaborations').insert({
-        correlation_id: request.correlationId,
-        requester_id: requesterId,
-        target_worker_id: targetWorkerId,
-        task: cleanTask,
-        status: dbStatus,
-        findings: cleanFindings,
-        duration_ms: result.trace.durationMs,
-      });
-    } catch {
-      // Safe fallback if audit database is unreachable
+      let { error } = await supabase
+        .from('co_founder_worker_collaborations')
+        .insert({
+          correlation_id: request.correlationId,
+          requester_id: requesterId,
+          target_worker_id: targetWorkerId,
+          task: cleanTask,
+          status: dbStatus,
+          findings: cleanFindings,
+          duration_ms: result.trace.durationMs,
+        });
+
+      // If DB check constraint rejects 'cancelled' or 'rejected' before migration 0132 is applied,
+      // fallback to inserting with 'failed' and note the status in findings
+      if (error && (dbStatus === 'cancelled' || dbStatus === 'rejected')) {
+        const fallbackFindings = [
+          ...(cleanFindings || []),
+          `[STATUS: ${dbStatus}]`,
+        ];
+        const fallbackRes = await supabase
+          .from('co_founder_worker_collaborations')
+          .insert({
+            correlation_id: request.correlationId,
+            requester_id: requesterId,
+            target_worker_id: targetWorkerId,
+            task: cleanTask,
+            status: 'failed',
+            findings: fallbackFindings,
+            duration_ms: result.trace.durationMs,
+          });
+        error = fallbackRes.error;
+      }
+
+      if (error) {
+        console.warn(
+          '[WorkerCollaborationGateway] Audit insert failed:',
+          error.message || error
+        );
+        result.auditStatus = 'unavailable';
+        return {
+          auditStatus: 'unavailable',
+          error: error.message || 'Audit insert failed',
+        };
+      }
+
+      result.auditStatus = 'persisted';
+      return { auditStatus: 'persisted' };
+    } catch (err: any) {
+      console.warn(
+        '[WorkerCollaborationGateway] Audit logging error:',
+        err?.message || err
+      );
+      result.auditStatus = 'unavailable';
+      return {
+        auditStatus: 'unavailable',
+        error: err?.message || 'Audit database unreachable',
+      };
     }
   }
 
@@ -338,7 +428,7 @@ export class WorkerCollaborationGateway {
         '[RECONCILED: completed after initial gateway timeout]'
       );
 
-      await supabase
+      const { error } = await supabase
         .from('co_founder_worker_collaborations')
         .update({
           status: 'completed',
@@ -347,6 +437,13 @@ export class WorkerCollaborationGateway {
         })
         .eq('correlation_id', request.correlationId)
         .eq('status', 'timeout');
+
+      if (error) {
+        console.warn(
+          '[WorkerCollaborationGateway] reconcileLateCompletion error:',
+          error
+        );
+      }
     } catch {
       // Best-effort post-timeout reconciliation
     }

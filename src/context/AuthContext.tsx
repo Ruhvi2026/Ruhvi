@@ -37,6 +37,9 @@ interface AuthContextType {
   loading: boolean;
   signOut: () => Promise<void>;
   refreshProfile?: () => Promise<void>;
+  isSynchronized?: boolean;
+  syncError?: string | null;
+  retrySync?: () => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -46,6 +49,9 @@ const AuthContext = createContext<AuthContextType>({
   loading: true,
   signOut: async () => {},
   refreshProfile: async () => {},
+  isSynchronized: true,
+  syncError: null,
+  retrySync: async () => false,
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -54,6 +60,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<any | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isSynchronized, setIsSynchronized] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const fetchProfile = async (authUser: any) => {
     try {
@@ -218,82 +226,117 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const handleFirebaseUser = async (fbUser: any) => {
       if (!isMounted) return;
 
-      if (fbUser) {
-        try {
-          // Mint __session cookie for middleware
-          const idToken = await fbUser.getIdToken(true);
-          const sessionRes = await fetch('/api/auth/session', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ idToken }),
-          }).catch(() => null);
+      try {
+        if (fbUser) {
+          try {
+            // Mint __session cookie for middleware
+            const idToken = await fbUser.getIdToken(true);
+            const sessionRes = await fetch('/api/auth/session', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            }).catch(() => null);
 
-          if (!sessionRes || !sessionRes.ok) {
-            console.warn(
-              '[AuthContext] Session cookie minting returned non-2xx status; aborting token sync to avoid half-authenticated state.'
-            );
-            return;
-          }
+            if (!sessionRes || !sessionRes.ok) {
+              console.warn(
+                '[AuthContext] Session cookie minting returned non-2xx status; aborting token sync to avoid half-authenticated state.'
+              );
+              if (isMounted) {
+                setUser(null);
+                setSession(null);
+                setProfile(null);
+                setIsSynchronized(false);
+                setSyncError('Session cookie creation failed');
+              }
+              return;
+            }
 
-          // Resolve Supabase identity and apply custom JWT for RLS reads
-          const syncRes = await fetch('/api/auth/sync-token', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ idToken }),
-          });
-          if (syncRes.ok) {
-            const data = await syncRes.json();
-            if (data.supabaseToken) {
-              try {
-                const supabase = createClient();
-                await supabase.auth.setSession({
-                  access_token: data.supabaseToken,
-                  refresh_token: 'firebase-bridge',
-                  expires_in: 432000,
-                  token_type: 'bearer',
-                });
-              } catch (e) {
-                console.error('Failed to apply Supabase session:', e);
+            // Resolve Supabase identity and apply custom JWT for RLS reads
+            const syncRes = await fetch('/api/auth/sync-token', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            }).catch(() => null);
+
+            let supabaseApplied = false;
+            if (syncRes && syncRes.ok) {
+              const data = await syncRes.json().catch(() => ({}));
+              if (data.supabaseToken) {
+                try {
+                  const supabase = createClient();
+                  await supabase.auth.setSession({
+                    access_token: data.supabaseToken,
+                    refresh_token: 'firebase-bridge',
+                    expires_in: 432000,
+                    token_type: 'bearer',
+                  });
+                  supabaseApplied = true;
+                } catch (e) {
+                  console.error('Failed to apply Supabase session:', e);
+                }
               }
             }
-          }
 
-          if (!isMounted) return;
+            if (!isMounted) return;
 
-          const formattedUser = {
-            id: fbUser.uid,
-            email: fbUser.email || null,
-            phone: fbUser.phoneNumber || null,
-            user_metadata: {
-              full_name: fbUser.displayName || null,
+            if (!supabaseApplied) {
+              console.warn(
+                '[AuthContext] Supabase token sync failed; setting degraded state to prevent half-authenticated RLS queries.'
+              );
+              setUser(null);
+              setSession(null);
+              setProfile(null);
+              setIsSynchronized(false);
+              setSyncError('Supabase token synchronization failed');
+              return;
+            }
+
+            const formattedUser = {
+              id: fbUser.uid,
+              email: fbUser.email || null,
               phone: fbUser.phoneNumber || null,
-            },
-            app_metadata: { provider: 'firebase' },
-            created_at:
-              fbUser.metadata?.creationTime || new Date().toISOString(),
-          };
+              user_metadata: {
+                full_name: fbUser.displayName || null,
+                phone: fbUser.phoneNumber || null,
+              },
+              app_metadata: { provider: 'firebase' },
+              created_at:
+                fbUser.metadata?.creationTime || new Date().toISOString(),
+            };
 
-          setUser(formattedUser);
-          setSession(null);
-          await fetchProfile(formattedUser);
-        } catch (e) {
-          console.error('Firebase session setup error:', e);
+            setUser(formattedUser);
+            setSession(null);
+            setIsSynchronized(true);
+            setSyncError(null);
+            await fetchProfile(formattedUser);
+          } catch (e: any) {
+            console.error('Firebase session setup error:', e);
+            if (isMounted) {
+              setUser(null);
+              setSession(null);
+              setProfile(null);
+              setIsSynchronized(false);
+              setSyncError(e?.message || 'Authentication setup error');
+            }
+          }
+        } else {
+          try {
+            const supabase = createClient();
+            await supabase.auth.signOut().catch(() => {});
+          } catch {}
+
+          if (isMounted) {
+            setUser(null);
+            setSession(null);
+            setProfile(null);
+            setIsSynchronized(true);
+            setSyncError(null);
+          }
         }
-      } else {
-        try {
-          const supabase = createClient();
-          await supabase.auth.signOut().catch(() => {});
-        } catch {}
-
+      } finally {
         if (isMounted) {
-          setUser(null);
-          setSession(null);
-          setProfile(null);
+          setLoading(false);
         }
-      }
-
-      if (isMounted) {
-        setLoading(false);
       }
     };
 
@@ -324,9 +367,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       try {
         const { auth } = await import('@/lib/firebase');
-        const { onAuthStateChanged } = await import('firebase/auth');
+        const { onIdTokenChanged } = await import('firebase/auth');
         if (auth && isMounted) {
-          unsubscribe = onAuthStateChanged(auth, handleFirebaseUser);
+          unsubscribe = onIdTokenChanged(auth, handleFirebaseUser);
         } else if (isMounted) {
           setLoading(false);
         }
@@ -393,6 +436,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const retrySync = async (): Promise<boolean> => {
+    try {
+      const { auth } = await import('@/lib/firebase');
+      if (auth?.currentUser) {
+        const { renewAuthSession } = await import('@/services/authService');
+        const ok = await renewAuthSession();
+        setIsSynchronized(ok);
+        if (ok) {
+          setSyncError(null);
+          if (user) await fetchProfile(user);
+        } else {
+          setSyncError('Retry session sync failed');
+        }
+        return ok;
+      }
+    } catch (e: any) {
+      setSyncError(e?.message || 'Retry failed');
+    }
+    return false;
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -402,6 +466,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         signOut,
         refreshProfile,
+        isSynchronized,
+        syncError,
+        retrySync,
       }}
     >
       {children}

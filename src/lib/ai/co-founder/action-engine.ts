@@ -139,7 +139,7 @@ async function executeApprovedBusinessActionInternal(
       .from('co_founder_approvals')
       .select('*')
       .eq('id', request.approvalId)
-      .single();
+      .maybeSingle();
 
     if (appErr || !approval) {
       return {
@@ -210,15 +210,107 @@ async function executeApprovedBusinessActionInternal(
       };
     }
 
-    approvalRecord = approval;
+    // Payload integrity check: ensure caller payload does not conflict with approved payload
+    if (
+      approval.action_payload &&
+      typeof approval.action_payload === 'object'
+    ) {
+      const approvedPayload = approval.action_payload as Record<string, any>;
+      if (request.actionPayload && typeof request.actionPayload === 'object') {
+        for (const [key, val] of Object.entries(request.actionPayload)) {
+          if (
+            approvedPayload[key] !== undefined &&
+            val !== undefined &&
+            approvedPayload[key] !== val
+          ) {
+            return {
+              actionId,
+              actionType: request.actionType,
+              status: 'failed',
+              success: false,
+              affectedEntities: [],
+              error: `Action payload mismatch: field '${key}' does not match the approved value.`,
+              voiceSummary:
+                'Execution rejected: action parameters do not match what was approved.',
+              timestamp,
+            };
+          }
+        }
+      }
+    }
+
+    // Atomic CAS claim: transition status to 'executed' with in_progress marker BEFORE mutation
+    const claimKey =
+      request.idempotencyKey || `claim_${request.approvalId}_${Date.now()}`;
+    const claimRes = await supabase
+      .from('co_founder_approvals')
+      .update({
+        status: 'executed',
+        execution_result: {
+          status: 'in_progress',
+          actionId,
+          claimedAt: timestamp,
+          idempotencyKey: claimKey,
+        },
+        updated_at: timestamp,
+      })
+      .eq('id', request.approvalId)
+      .eq('status', 'approved')
+      .gt('expires_at', timestamp)
+      .select('*');
+
+    const updatedRows = claimRes?.data;
+    if (
+      claimRes?.error ||
+      !updatedRows ||
+      (Array.isArray(updatedRows) && updatedRows.length === 0)
+    ) {
+      return {
+        actionId,
+        actionType: request.actionType,
+        status: 'failed',
+        success: false,
+        affectedEntities: [],
+        error:
+          'Approval could not be claimed: already executed or concurrent execution in progress.',
+        voiceSummary:
+          'This action has already been executed or is currently in progress.',
+        timestamp,
+      };
+    }
+
+    approvalRecord = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows;
   }
+
+  // Bind execution payload strictly to approved payload
+  const effectivePayload: Record<string, any> = approvalRecord?.action_payload
+    ? {
+        ...request.actionPayload,
+        ...approvalRecord.action_payload,
+      }
+    : request.actionPayload || {};
 
   // 3. Action Payload Sanity Validation (Phase 10: Value Guardrails)
   const sanityCheck = validateActionPayloadSanity(
     request.actionType,
-    request.actionPayload
+    effectivePayload
   );
   if (!sanityCheck.valid) {
+    if (approvalRecord) {
+      await supabase
+        .from('co_founder_approvals')
+        .update({
+          status: 'failed',
+          execution_result: {
+            status: 'failed',
+            error: sanityCheck.error,
+            actionId,
+            failedAt: new Date().toISOString(),
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', approvalRecord.id);
+    }
     return {
       actionId,
       actionType: request.actionType,
@@ -236,7 +328,7 @@ async function executeApprovedBusinessActionInternal(
     switch (request.actionType) {
       // ── Inventory Stock Update ───────────────────────────────────────────
       case 'update_inventory_stock': {
-        const { product_id, sku, new_stock_quantity } = request.actionPayload;
+        const { product_id, sku, new_stock_quantity } = effectivePayload;
         if ((!product_id && !sku) || typeof new_stock_quantity !== 'number') {
           throw new Error(
             'product_id or sku, and new_stock_quantity are required'
@@ -290,14 +382,16 @@ async function executeApprovedBusinessActionInternal(
             .update({
               status: 'executed',
               execution_result: {
+                status: 'completed',
                 product_id: product.id,
                 previousStock: product.stock_quantity,
                 newStock: new_stock_quantity,
+                actionId,
+                completedAt: new Date().toISOString(),
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id)
-            .eq('status', 'approved');
+            .eq('id', approvalRecord.id);
         }
 
         await logAuditEvent({
@@ -329,7 +423,7 @@ async function executeApprovedBusinessActionInternal(
 
       // ── Support Ticket Status Update ─────────────────────────────────────
       case 'update_ticket_status': {
-        const { ticket_id, new_status } = request.actionPayload;
+        const { ticket_id, new_status } = effectivePayload;
         if (!ticket_id || !new_status) {
           throw new Error('ticket_id and new_status are required');
         }
@@ -362,14 +456,16 @@ async function executeApprovedBusinessActionInternal(
             .update({
               status: 'executed',
               execution_result: {
+                status: 'completed',
                 ticket_id,
                 previousStatus: ticket.status,
                 newStatus: new_status,
+                actionId,
+                completedAt: new Date().toISOString(),
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id)
-            .eq('status', 'approved');
+            .eq('id', approvalRecord.id);
         }
 
         await logAuditEvent({
@@ -395,7 +491,7 @@ async function executeApprovedBusinessActionInternal(
       // ── Coupon Creation ──────────────────────────────────────────────────
       case 'create_coupon': {
         const { code, discount_type, discount_value, min_order_amount } =
-          request.actionPayload;
+          effectivePayload;
         if (!code || !discount_value) {
           throw new Error(
             'code and discount_value are required to create a coupon'
@@ -411,7 +507,7 @@ async function executeApprovedBusinessActionInternal(
             min_order_amount: Number(min_order_amount || 0),
             is_active: true,
           })
-          .select('id, code')
+          .select('id, code, discount_value')
           .single();
 
         if (couponErr) throw couponErr;
@@ -424,13 +520,16 @@ async function executeApprovedBusinessActionInternal(
             .update({
               status: 'executed',
               execution_result: {
+                status: 'completed',
                 couponId: newCoupon.id,
                 code: newCoupon.code,
+                discountValue: newCoupon.discount_value,
+                actionId,
+                completedAt: new Date().toISOString(),
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id)
-            .eq('status', 'approved');
+            .eq('id', approvalRecord.id);
         }
 
         await logAuditEvent({
@@ -455,7 +554,7 @@ async function executeApprovedBusinessActionInternal(
 
       // ── Strategic Action Plan Execution ──────────────────────────────────
       case 'execute_action_plan': {
-        const { plan_id } = request.actionPayload;
+        const { plan_id } = effectivePayload;
         if (!plan_id) {
           throw new Error('plan_id is required to execute action plan');
         }
@@ -480,13 +579,15 @@ async function executeApprovedBusinessActionInternal(
             .update({
               status: 'executed',
               execution_result: {
+                status: 'completed',
                 plan_id,
                 tasks_created: execRes.createdTasks,
+                actionId,
+                completedAt: new Date().toISOString(),
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id)
-            .eq('status', 'approved');
+            .eq('id', approvalRecord.id);
         }
 
         await logAuditEvent({
@@ -511,7 +612,7 @@ async function executeApprovedBusinessActionInternal(
 
       // ── Publish Draft Product ───────────────────────────────────────────
       case 'publish_product': {
-        const { product_id } = request.actionPayload;
+        const { product_id } = effectivePayload;
         if (!product_id) {
           throw new Error('product_id is required to publish product');
         }
@@ -544,14 +645,16 @@ async function executeApprovedBusinessActionInternal(
             .update({
               status: 'executed',
               execution_result: {
+                status: 'completed',
                 productId: product.id,
                 name: product.name,
                 publishedAt: new Date().toISOString(),
+                actionId,
+                completedAt: new Date().toISOString(),
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', approvalRecord.id)
-            .eq('status', 'approved');
+            .eq('id', approvalRecord.id);
         }
 
         await logAuditEvent({
@@ -591,11 +694,15 @@ async function executeApprovedBusinessActionInternal(
         .from('co_founder_approvals')
         .update({
           status: 'failed',
-          execution_result: { error: execErr.message },
+          execution_result: {
+            status: 'failed',
+            error: execErr.message,
+            actionId,
+            failedAt: new Date().toISOString(),
+          },
           updated_at: new Date().toISOString(),
         })
-        .eq('id', approvalRecord.id)
-        .eq('status', 'approved');
+        .eq('id', approvalRecord.id);
     }
 
     return {

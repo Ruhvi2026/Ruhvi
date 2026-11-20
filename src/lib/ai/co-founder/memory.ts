@@ -272,31 +272,44 @@ export async function correctCoFounderMemory(
 
 /**
  * Deletes a specific memory record by ID for a user.
- * Enforces ownership boundary.
+ * Enforces ownership boundary and propagates forget to secondary stores.
  */
 export async function deleteCoFounderMemory(
   userId: string,
   memoryId: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  d1Propagation?: 'confirmed' | 'degraded' | 'not_configured';
+  d1Error?: string;
+  error?: string;
+}> {
   if (!userId || typeof userId !== 'string' || !memoryId) {
     return { success: false, error: 'User ID and Memory ID are required.' };
   }
   const supabase = getServiceClient();
   try {
     const nowIso = new Date().toISOString();
-    // Retrieve key first to allow cross-store forget propagation
-    const { data: existing } = await supabase
+    // Retrieve key and existing metadata first to preserve unrelated fields and allow cross-store forget propagation
+    const { data: existing, error: fetchErr } = await supabase
       .from('co_founder_memories')
-      .select('id, key')
+      .select('id, key, metadata')
       .eq('id', memoryId)
       .eq('user_id', userId.trim())
       .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+
+    const mergedMetadata = {
+      ...(existing?.metadata || {}),
+      deleted_at: nowIso,
+      deleted_by: userId.trim(),
+    };
 
     const { error } = await supabase
       .from('co_founder_memories')
       .update({
         is_active: false,
-        metadata: { deleted_at: nowIso, deleted_by: userId },
+        metadata: mergedMetadata,
         updated_at: nowIso,
       })
       .eq('id', memoryId)
@@ -305,12 +318,20 @@ export async function deleteCoFounderMemory(
     if (error) throw error;
 
     // Propagate memory deletion/forget across Cloudflare D1 to eliminate stale resurrection
-    propagateMemoryForget(userId.trim(), memoryId).catch(() => {});
+    const d1Res1 = await propagateMemoryForget(userId.trim(), memoryId);
+    let d1Res2: { success: boolean; error?: string } = { success: true };
     if (existing?.key) {
-      propagateMemoryForget(userId.trim(), existing.key).catch(() => {});
+      d1Res2 = await propagateMemoryForget(userId.trim(), existing.key);
     }
 
-    return { success: true };
+    const d1Ok = d1Res1.success && d1Res2.success;
+    return {
+      success: true,
+      d1Propagation: d1Ok ? 'confirmed' : 'degraded',
+      ...(d1Ok
+        ? {}
+        : { d1Error: !d1Res1.success ? d1Res1.error : d1Res2.error }),
+    };
   } catch (err: any) {
     console.error('deleteCoFounderMemory error:', err);
     return { success: false, error: err.message || 'Failed to delete memory' };
@@ -320,10 +341,15 @@ export async function deleteCoFounderMemory(
 /**
  * Purges all active memories for a given user.
  * Used for statutory customer data erasure (Phase 38) and GDPR/DPDP compliance.
+ * Merges metadata to avoid destroying pre-existing fields and paginates through D1 records.
  */
-export async function purgeUserMemories(
-  userId: string
-): Promise<{ success: boolean; purgedCount: number; error?: string }> {
+export async function purgeUserMemories(userId: string): Promise<{
+  success: boolean;
+  purgedCount: number;
+  d1PurgedCount?: number;
+  d1Status?: 'confirmed' | 'degraded' | 'not_configured';
+  error?: string;
+}> {
   if (!userId || typeof userId !== 'string' || userId.trim() === '') {
     return {
       success: false,
@@ -334,43 +360,110 @@ export async function purgeUserMemories(
   const supabase = getServiceClient();
   try {
     const nowIso = new Date().toISOString();
-    const { data, error } = await supabase
+    const { data: activeRows, error: fetchError } = await supabase
       .from('co_founder_memories')
-      .update({
-        is_active: false,
-        metadata: { purged_at: nowIso, purged_reason: 'statutory_erasure' },
-        updated_at: nowIso,
-      })
+      .select('id, metadata')
       .eq('user_id', userId.trim())
-      .eq('is_active', true)
-      .select('id');
+      .eq('is_active', true);
 
-    if (error) throw error;
+    if (fetchError) throw fetchError;
 
-    // Propagate purge across Cloudflare D1
+    let purgedCount = 0;
+    if (activeRows && activeRows.length > 0) {
+      for (const row of activeRows) {
+        const mergedMeta = {
+          ...(row.metadata || {}),
+          purged_at: nowIso,
+          purged_reason: 'statutory_erasure',
+        };
+        const { error: updErr } = await supabase
+          .from('co_founder_memories')
+          .update({
+            is_active: false,
+            metadata: mergedMeta,
+            updated_at: nowIso,
+          })
+          .eq('id', row.id);
+        if (!updErr) {
+          purgedCount++;
+        }
+      }
+    }
+
+    // Propagate purge across Cloudflare D1 with pagination
+    let d1PurgedCount = 0;
+    let d1Status: 'confirmed' | 'degraded' | 'not_configured' =
+      'not_configured';
+    let d1Error: string | undefined;
+
     if (
       process.env.COFOUNDER_DATA_API_CLIENT_ID ||
       process.env.COFOUNDER_DATA_API_ENABLED === 'true'
     ) {
-      import('./data-client')
-        .then(async ({ getCofounderDataClient }) => {
-          const client = getCofounderDataClient();
-          const d1Res = await client
-            .searchMemories({
-              scope: userId.trim(),
-              limit: 100,
-            })
-            .catch(() => null);
-          if (d1Res?.success && Array.isArray(d1Res.data)) {
-            for (const item of d1Res.data) {
-              await client.forgetMemory(item.id).catch(() => {});
+      try {
+        const { getCofounderDataClient } = await import('./data-client');
+        const client = getCofounderDataClient();
+        let hasMore = true;
+        let iterations = 0;
+        const maxIterations = 50; // Guard against infinite loop
+
+        while (hasMore && iterations < maxIterations) {
+          iterations++;
+          const d1Res = await client.searchMemories({
+            scope: userId.trim(),
+            limit: 100,
+          });
+
+          if (!d1Res || !d1Res.success || !Array.isArray(d1Res.data)) {
+            d1Status = 'degraded';
+            d1Error =
+              d1Res?.error || 'Failed to search D1 memories during purge';
+            break;
+          }
+
+          if (d1Res.data.length === 0) {
+            hasMore = false;
+            break;
+          }
+
+          for (const item of d1Res.data) {
+            try {
+              const forgetRes = await client.forgetMemory(item.id);
+              if (forgetRes && forgetRes.success) {
+                d1PurgedCount++;
+              } else {
+                d1Status = 'degraded';
+                d1Error =
+                  forgetRes?.error || 'Failed to forget memory item in D1';
+              }
+            } catch (err: any) {
+              d1Status = 'degraded';
+              d1Error = err?.message || 'D1 forget memory call failed';
             }
           }
-        })
-        .catch(() => {});
+
+          // If fewer than 100 were returned, we reached the end of active records
+          if (d1Res.data.length < 100) {
+            hasMore = false;
+          }
+        }
+
+        if (d1Status !== 'degraded') {
+          d1Status = 'confirmed';
+        }
+      } catch (clientErr: any) {
+        d1Status = 'degraded';
+        d1Error = clientErr?.message || 'Error connecting to D1 client';
+      }
     }
 
-    return { success: true, purgedCount: data ? data.length : 0 };
+    return {
+      success: true,
+      purgedCount,
+      d1PurgedCount,
+      d1Status,
+      ...(d1Error ? { error: d1Error } : {}),
+    };
   } catch (err: any) {
     console.error('purgeUserMemories error:', err);
     return {

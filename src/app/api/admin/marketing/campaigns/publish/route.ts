@@ -2,13 +2,33 @@ import { NextResponse } from 'next/server';
 import { metaAdsService } from '@/lib/ai/co-founder/workers/marketing/meta-ads-service';
 import { reviewApproval } from '@/lib/ai/co-founder/approvals';
 import { logAuditEvent } from '@/lib/audit';
+import { requireAdmin } from '@/lib/auth/require-admin';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAdmin();
+    if (!auth.ok || !auth.uid) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Admin session required to publish campaigns' },
+        { status: auth.status || 401 }
+      );
+    }
+
+    const reviewerRole = (auth.role || 'admin').toLowerCase();
+    if (!['super_admin', 'admin', 'founder'].includes(reviewerRole)) {
+      return NextResponse.json(
+        {
+          error:
+            'Forbidden: Insufficient privileges to review campaign approvals',
+        },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
-    const { campaignId, approvalId, decision, reviewerId, reason } = body;
+    const { campaignId, approvalId, decision, reason } = body;
 
     if (!campaignId) {
       return NextResponse.json(
@@ -29,7 +49,8 @@ export async function POST(request: Request) {
       const reviewRes = await reviewApproval({
         approvalId,
         decision,
-        reviewedBy: reviewerId || 'founder_admin',
+        reviewedBy: auth.uid,
+        reviewerRole: auth.role || 'admin',
         rejectionReason: reason,
       });
 
@@ -63,7 +84,7 @@ export async function POST(request: Request) {
     const publishRes = await metaAdsService.activateApprovedCampaign({
       metaCampaignId: campaignId,
       approvalId: approvalId || `app_override_${Date.now()}`,
-      approvedBy: reviewerId || 'founder_admin',
+      approvedBy: auth.uid,
     });
 
     await logAuditEvent({
@@ -79,7 +100,8 @@ export async function POST(request: Request) {
       campaignId,
       status: 'ACTIVE',
       publishedAt: publishRes.publishedAt,
-      message: 'Campaign successfully approved and published to Meta Ads Manager.',
+      message:
+        'Campaign successfully approved and published to Meta Ads Manager.',
     });
   } catch (err: any) {
     return NextResponse.json(

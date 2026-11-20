@@ -14,7 +14,10 @@ export async function POST(req: NextRequest) {
   try {
     const auth = await requireAdmin();
     if (!auth.ok || !auth.uid) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: auth.status || 401 });
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: auth.status || 401 }
+      );
     }
 
     // Enforce rate limiting for tool execution
@@ -36,7 +39,11 @@ export async function POST(req: NextRequest) {
 
     const scopes = await getUserScopes(auth.uid);
 
-    const result = await executeCoFounderTool(toolName, args, scopes);
+    const result = await executeCoFounderTool(toolName, args, scopes, {
+      userId: auth.uid,
+      role: auth.role || 'admin',
+      isMcp: false,
+    });
     const rateHeaders = createRateLimitHeaders(rateLimitCheck.result);
 
     return NextResponse.json(result, { headers: rateHeaders });
@@ -47,4 +54,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

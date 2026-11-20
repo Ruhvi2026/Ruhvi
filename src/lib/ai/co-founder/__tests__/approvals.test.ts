@@ -229,6 +229,7 @@ describe('Stage 6 — Recommendation & Approval State Machine', () => {
         approvalId: approvalId!,
         decision: 'approved',
         reviewedBy: 'founder_1',
+        reviewerRole: 'founder',
       });
 
       expect(reviewRes.success).toBe(true);
@@ -249,6 +250,7 @@ describe('Stage 6 — Recommendation & Approval State Machine', () => {
         approvalId: approvalId!,
         decision: 'rejected',
         reviewedBy: 'founder_1',
+        reviewerRole: 'founder',
         rejectionReason: 'Margin calculation needs recalculation',
       });
 
@@ -257,6 +259,7 @@ describe('Stage 6 — Recommendation & Approval State Machine', () => {
         approvalId: approvalId!,
         decision: 'approved',
         reviewedBy: 'founder_1',
+        reviewerRole: 'founder',
       });
 
       expect(secondAttempt.success).toBe(false);
@@ -278,6 +281,7 @@ describe('Stage 6 — Recommendation & Approval State Machine', () => {
         approvalId: approvalId!,
         decision: 'approved',
         reviewedBy: 'founder_1',
+        reviewerRole: 'founder',
       });
 
       expect(res.success).toBe(false);
@@ -327,11 +331,12 @@ describe('Stage 6 — Recommendation & Approval State Machine', () => {
         'pending actions awaiting review'
       );
 
-      // Submit decision with write scope
+      // Submit decision with write scope and verified callerContext
       const decRes = await executeCoFounderTool(
         'submit_approval_decision',
-        { approval_id: approvalId, decision: 'approved', user_id: 'founder_1' },
-        ['analytics:write']
+        { approval_id: approvalId, decision: 'approved' },
+        ['analytics:write'],
+        { userId: 'founder_1', role: 'founder' }
       );
       expect(decRes.success).toBe(true);
       expect(decRes.summaryForVoice).toContain('marked as approved');
@@ -340,7 +345,8 @@ describe('Stage 6 — Recommendation & Approval State Machine', () => {
       const blockedRes = await executeCoFounderTool(
         'submit_approval_decision',
         { approval_id: approvalId, decision: 'rejected' },
-        ['analytics:read']
+        ['analytics:read'],
+        { userId: 'founder_1', role: 'founder' }
       );
       expect(blockedRes.success).toBe(false);
     });

@@ -2,9 +2,10 @@ name: CI Quality Gate
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'hardening/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'hardening/**']
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -66,8 +67,21 @@ jobs:
       - name: Run automated test suites (Jest)
         run: npm run test:ci
 
-      - name: Production dependency security audit (Finding F-09)
-        run: npm run audit:prod || echo "Production dependency audit completed with non-blocking triaged advisories."
+      - name: Production dependency security audit (Advisory Triage)
+        id: dep_audit
+        continue-on-error: true
+        run: |
+          npm run audit:prod > npm-audit-report.txt 2>&1 || true
+          cat npm-audit-report.txt
+        shell: bash
+
+      - name: Upload Dependency Audit Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-dependency-audit-report
+          path: npm-audit-report.txt
+          retention-days: 14
 
       - name: AI Co-Founder & Workforce Evaluation Gate (Promptfoo)
         run: npm run ai:eval

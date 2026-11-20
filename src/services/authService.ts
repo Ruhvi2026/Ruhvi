@@ -148,12 +148,33 @@ function getValidAuth() {
 // INDIVIDUAL AUTH FLOWS
 // ------------------------------------------------------------------
 
+async function syncAndAttachResult<T extends { user: User }>(
+  res: T
+): Promise<T> {
+  const syncUserId = await upsertUserProfile(res.user);
+  if (!syncUserId) {
+    console.warn(
+      'Backend session synchronization returned null for user:',
+      res.user.uid
+    );
+    return Object.assign(res, {
+      isSynchronized: false,
+      syncError: 'Session synchronization failed. Please retry.',
+      supabaseUserId: null,
+    });
+  }
+  return Object.assign(res, {
+    isSynchronized: true,
+    syncError: null,
+    supabaseUserId: syncUserId,
+  });
+}
+
 export async function signUpWithEmail(email: string, pass: string) {
   try {
     const authInstance = getValidAuth();
     const res = await createUserWithEmailAndPassword(authInstance, email, pass);
-    await upsertUserProfile(res.user);
-    return res;
+    return await syncAndAttachResult(res);
   } catch (error) {
     handleAuthCollision(error);
   }
@@ -162,8 +183,7 @@ export async function signUpWithEmail(email: string, pass: string) {
 export async function signInWithEmail(email: string, pass: string) {
   const authInstance = getValidAuth();
   const res = await signInWithEmailAndPassword(authInstance, email, pass);
-  await upsertUserProfile(res.user);
-  return res;
+  return await syncAndAttachResult(res);
 }
 
 export async function signInWithGoogle() {
@@ -171,8 +191,7 @@ export async function signInWithGoogle() {
     const authInstance = getValidAuth();
     const provider = new GoogleAuthProvider();
     const res = await signInWithPopup(authInstance, provider);
-    await upsertUserProfile(res.user);
-    return res;
+    return await syncAndAttachResult(res);
   } catch (error) {
     handleAuthCollision(error);
   }
@@ -183,8 +202,7 @@ export async function signInWithFacebook() {
     const authInstance = getValidAuth();
     const provider = new FacebookAuthProvider();
     const res = await signInWithPopup(authInstance, provider);
-    await upsertUserProfile(res.user);
-    return res;
+    return await syncAndAttachResult(res);
   } catch (error) {
     handleAuthCollision(error);
   }
@@ -221,8 +239,7 @@ export async function verifyPhoneCode(
 ) {
   try {
     const res = await confirmationResult.confirm(code);
-    await upsertUserProfile(res.user);
-    return res;
+    return await syncAndAttachResult(res);
   } catch (error) {
     handleAuthCollision(error);
   }
@@ -238,8 +255,7 @@ export async function linkGoogleToSession() {
     throw new Error('No user is currently signed in.');
   const provider = new GoogleAuthProvider();
   const res = await linkWithPopup(authInstance.currentUser, provider);
-  await upsertUserProfile(res.user);
-  return res;
+  return await syncAndAttachResult(res);
 }
 
 export async function linkFacebookToSession() {
@@ -248,8 +264,7 @@ export async function linkFacebookToSession() {
     throw new Error('No user is currently signed in.');
   const provider = new FacebookAuthProvider();
   const res = await linkWithPopup(authInstance.currentUser, provider);
-  await upsertUserProfile(res.user);
-  return res;
+  return await syncAndAttachResult(res);
 }
 
 export async function linkEmailPasswordToSession(email: string, pass: string) {
@@ -258,8 +273,7 @@ export async function linkEmailPasswordToSession(email: string, pass: string) {
     throw new Error('No user is currently signed in.');
   const credential = EmailAuthProvider.credential(email, pass);
   const res = await linkWithCredential(authInstance.currentUser, credential);
-  await upsertUserProfile(res.user);
-  return res;
+  return await syncAndAttachResult(res);
 }
 
 export async function linkPhoneToSession(

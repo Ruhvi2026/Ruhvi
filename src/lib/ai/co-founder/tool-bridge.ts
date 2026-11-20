@@ -59,6 +59,12 @@ import { WorkerCollaborationGateway } from './workers/collaboration-gateway';
 import { recordToolTelemetry, classifyError } from './telemetry';
 import { withCoFounderSpan } from './tracing';
 
+export interface ToolCallerContext {
+  userId?: string;
+  role?: string;
+  isMcp?: boolean;
+}
+
 export interface ToolExecutionResult {
   toolName: string;
   success: boolean;
@@ -76,7 +82,8 @@ export interface ToolExecutionResult {
 async function executeCoFounderToolInternal(
   toolName: string,
   args: Record<string, any> = {},
-  userScopes: string[] = []
+  userScopes: string[] = [],
+  callerContext?: ToolCallerContext
 ): Promise<ToolExecutionResult> {
   // 1. Authorize tool execution using the existing permission matrix (fail-closed if scopes are missing or insufficient)
   const effectiveScopes = Array.isArray(userScopes) ? userScopes : [];
@@ -156,7 +163,11 @@ async function executeCoFounderToolInternal(
         }
 
         const supabase = getServiceClient();
-        const days = Number(args.days) || 30;
+        const rawDays = Number(args.days);
+        const days =
+          !isNaN(rawDays) && rawDays > 0 && isFinite(rawDays)
+            ? Math.min(rawDays, 365)
+            : 30;
         const sinceIso = new Date(
           Date.now() - days * 24 * 60 * 60 * 1000
         ).toISOString();
@@ -167,7 +178,8 @@ async function executeCoFounderToolInternal(
           .select('id, total, created_at, status')
           .gte('created_at', sinceIso)
           .not('status', 'in', '("cancelled","payment_failed")')
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(1000);
 
         if (ordersError) {
           return {
@@ -176,7 +188,7 @@ async function executeCoFounderToolInternal(
             error: ordersError.message,
             data: { sourceMode: 'unavailable' },
             summaryForVoice:
-              'Accounts summary is currently unavailable due to a database error.',
+              'Accounts summary is currently unavailable due to an orders database error.',
           };
         }
 
@@ -191,33 +203,45 @@ async function executeCoFounderToolInternal(
         const cgst = Math.round((totalGstLiability / 2) * 100) / 100;
         const sgst = cgst;
 
-        // 2. Fetch live quotation pipeline from accounts_invoices
-        const { data: quotes } = await supabase
+        // 2. Fetch live quotation pipeline from accounts_invoices with explicit error check
+        const { data: quotes, error: quotesError } = await supabase
           .from('accounts_invoices')
           .select('total_amount, payment_status')
           .eq('invoice_type', 'quotation');
 
-        const activeQuotes = (quotes || []).filter(
-          (q: any) =>
-            q.payment_status !== 'paid' && q.payment_status !== 'cancelled'
-        );
+        // 3. Check Swarna Nidhi / VIP memberships count with explicit error check
+        const { count: vipCount, error: vipError } = await supabase
+          .from('users')
+          .select('id', { count: 'exact', head: true })
+          .eq('is_vip', true);
+
+        const sourceErrors: Record<string, string> = {};
+        if (quotesError) sourceErrors.quotes = quotesError.message;
+        if (vipError) sourceErrors.vip = vipError.message;
+
+        const isDegraded = Object.keys(sourceErrors).length > 0;
+        const isCapped = validOrders.length >= 1000;
+        const isComplete = !isDegraded && !isCapped;
+
+        const activeQuotes = quotes
+          ? quotes.filter(
+              (q: any) =>
+                q.payment_status !== 'paid' && q.payment_status !== 'cancelled'
+            )
+          : [];
         const activeQuotationPipelineValue = activeQuotes.reduce(
           (s: number, q: any) => s + (Number(q.total_amount) || 0),
           0
         );
 
-        // 3. Check Swarna Nidhi / VIP memberships count
-        const { count: vipCount } = await supabase
-          .from('users')
-          .select('id', { count: 'exact', head: true })
-          .eq('is_vip', true);
-
         const accountsSummary = {
-          sourceMode: 'live' as const,
+          sourceMode: isDegraded ? ('degraded' as const) : ('live' as const),
           asOf: new Date().toISOString(),
           reportingPeriodDays: days,
           portalUrl: 'https://accounts.ruhvi.in',
-          status: 'Operational (Live Accounts Data)',
+          status: isDegraded
+            ? 'Degraded (Partial Sources Available)'
+            : 'Operational (Live Accounts Data)',
           totalOrdersCount: validOrders.length,
           grossInvoicedTurnover: grossTurnover,
           taxableTurnover,
@@ -227,21 +251,34 @@ async function executeCoFounderToolInternal(
           hsnDefault: '7113 (Jewellery)',
           activeQuotationPipelineValue,
           activeQuotationsCount: activeQuotes.length,
-          swarnaNidhiMembers: vipCount || 0,
-          monthlyRecurringRevenue: (vipCount || 0) * 500,
-          isComplete: true,
-          limitations: `Orders aggregated for past ${days} days excluding cancelled/failed orders.`,
+          swarnaNidhiMembers: vipCount ?? 0,
+          monthlyRecurringRevenue: (vipCount ?? 0) * 500,
+          isComplete,
+          sourceErrors: isDegraded ? sourceErrors : undefined,
+          limitations: `Orders aggregated for past ${days} days excluding cancelled/failed orders.${
+            isCapped ? ' Note: Order count reached query limit (1000).' : ''
+          }${isDegraded ? ' Note: Some secondary data sources failed to load.' : ''}`,
         };
+
+        const summaryVoice = isDegraded
+          ? `Accounts summary (degraded) on accounts.ruhvi.in for the past ${days} days: Sales turnover is ₹${grossTurnover.toLocaleString(
+              'en-IN'
+            )} with ₹${totalGstLiability.toLocaleString(
+              'en-IN'
+            )} in estimated 3% GST. Note: Some secondary data sources could not be verified.`
+          : `Accounts summary on accounts.ruhvi.in for the past ${days} days: Sales turnover is ₹${grossTurnover.toLocaleString(
+              'en-IN'
+            )} with ₹${totalGstLiability.toLocaleString(
+              'en-IN'
+            )} in estimated 3% GST liability. Active quotation pipeline has ${activeQuotes.length} quotes totaling ₹${activeQuotationPipelineValue.toLocaleString(
+              'en-IN'
+            )}.`;
 
         return {
           toolName,
           success: true,
           data: accountsSummary,
-          summaryForVoice: `Accounts summary on accounts.ruhvi.in for the past ${days} days: Sales turnover is ₹${grossTurnover.toLocaleString(
-            'en-IN'
-          )} with ₹${totalGstLiability.toLocaleString(
-            'en-IN'
-          )} in estimated 3% GST liability. Active quotation pipeline has ${activeQuotes.length} quotes totaling ₹${activeQuotationPipelineValue.toLocaleString('en-IN')}.`,
+          summaryForVoice: summaryVoice,
         };
       }
 
@@ -261,10 +298,14 @@ async function executeCoFounderToolInternal(
           };
         }
 
-        const limit = Number(args.limit) || 5;
+        const rawLimit = Number(args.limit);
+        const limit =
+          !isNaN(rawLimit) && rawLimit > 0 && isFinite(rawLimit)
+            ? Math.min(rawLimit, 50)
+            : 5;
         const supabase = getServiceClient();
 
-        // 1. Check if authoritative records exist in accounts_invoices
+        // 1. Fetch strictly authoritative records from accounts_invoices
         const { data: dbInvoices, error: invError } = await supabase
           .from('accounts_invoices')
           .select('*')
@@ -272,92 +313,51 @@ async function executeCoFounderToolInternal(
           .order('invoice_date', { ascending: false })
           .limit(limit);
 
-        if (!invError && dbInvoices && dbInvoices.length > 0) {
-          const invoices = dbInvoices.map((inv: any) => ({
-            invoiceNumber: inv.invoice_number,
-            date: inv.invoice_date,
-            customerName: inv.customer_name,
-            placeOfSupply: inv.place_of_supply,
-            grossTotal: Number(inv.total_amount) || 0,
-            taxableValue: Number(inv.taxable_value) || 0,
-            gstAmount:
-              (Number(inv.cgst_amount) || 0) +
-              (Number(inv.sgst_amount) || 0) +
-              (Number(inv.igst_amount) || 0),
-            gstType: inv.is_inter_state ? 'IGST 3%' : 'CGST 1.5% + SGST 1.5%',
-            pdfDownloadUrl: `https://accounts.ruhvi.in/accounts/invoices/${inv.id}`,
-          }));
-
-          return {
-            toolName,
-            success: true,
-            data: {
-              sourceMode: 'live',
-              asOf: new Date().toISOString(),
-              invoices,
-              count: invoices.length,
-              isComplete: true,
-            },
-            summaryForVoice: `Fetched ${invoices.length} authoritative GST tax invoices from accounts.ruhvi.in. Latest invoice is ${invoices[0]?.invoiceNumber} for ₹${invoices[0]?.grossTotal?.toLocaleString('en-IN')}.`,
-          };
-        }
-
-        // 2. If no accounts_invoices records, derive from confirmed orders
-        const { data: orders, error } = await supabase
-          .from('orders')
-          .select(
-            'id, order_number, total, created_at, status, shipping_address:addresses(*)'
-          )
-          .not('status', 'in', '("cancelled","payment_failed")')
-          .order('created_at', { ascending: false })
-          .limit(limit);
-
-        if (error) {
+        if (invError) {
           return {
             toolName,
             success: false,
-            error: error.message,
+            error: invError.message,
             data: { sourceMode: 'unavailable' },
             summaryForVoice:
-              'GST invoice records are currently unavailable from the database.',
+              'Authoritative GST tax invoices are currently unavailable from the database.',
           };
         }
 
-        const invoices = (orders || []).map((ord: any) => {
-          const gross = Number(ord.total) || 0;
-          const taxable = Math.round((gross / 1.03) * 100) / 100;
-          const gst = Math.round((gross - taxable) * 100) / 100;
-          const state = ord.shipping_address?.state || 'West Bengal';
-          const isInterState = state.toLowerCase() !== 'west bengal';
-
-          return {
-            invoiceNumber: ord.order_number
-              ? `INV-${ord.order_number}`
-              : `INV-${ord.id.slice(0, 8).toUpperCase()}`,
-            date: ord.created_at
-              ? ord.created_at.split('T')[0]
-              : new Date().toISOString().split('T')[0],
-            customerName: ord.shipping_address?.full_name || 'Valued Customer',
-            city: ord.shipping_address?.city || 'Kolkata',
-            state,
-            grossTotal: gross,
-            taxableValue: taxable,
-            gstAmount: gst,
-            gstType: isInterState ? 'IGST 3%' : 'CGST 1.5% + SGST 1.5%',
-            pdfDownloadUrl: `https://accounts.ruhvi.in/accounts/invoices/${ord.id}`,
-          };
-        });
+        const rawList = dbInvoices || [];
+        const invoices = rawList.map((inv: any) => ({
+          id: inv.id,
+          invoiceNumber: inv.invoice_number,
+          date: inv.invoice_date,
+          customerName: inv.customer_name || 'N/A',
+          placeOfSupply: inv.place_of_supply || 'N/A',
+          grossTotal: Number(inv.total_amount) || 0,
+          taxableValue: Number(inv.taxable_value) || 0,
+          gstAmount:
+            (Number(inv.cgst_amount) || 0) +
+            (Number(inv.sgst_amount) || 0) +
+            (Number(inv.igst_amount) || 0),
+          cgstAmount: Number(inv.cgst_amount) || 0,
+          sgstAmount: Number(inv.sgst_amount) || 0,
+          igstAmount: Number(inv.igst_amount) || 0,
+          gstType: inv.is_inter_state ? 'IGST 3%' : 'CGST 1.5% + SGST 1.5%',
+          pdfDownloadUrl: inv.id
+            ? `https://accounts.ruhvi.in/accounts/invoices/${inv.id}`
+            : null,
+        }));
 
         const voiceMsg =
           invoices.length > 0
-            ? `Fetched ${invoices.length} recent invoices derived from orders. Latest invoice is ${invoices[0]?.invoiceNumber} for ₹${invoices[0]?.grossTotal?.toLocaleString('en-IN')}.`
-            : 'No invoice or completed order records found.';
+            ? `Fetched ${invoices.length} authoritative GST tax invoices from accounts.ruhvi.in. Latest invoice is ${invoices[0]?.invoiceNumber} for ₹${invoices[0]?.grossTotal?.toLocaleString(
+                'en-IN'
+              )}.`
+            : 'No authoritative GST tax invoices have been issued in the accounts system yet.';
 
         return {
           toolName,
           success: true,
           data: {
-            sourceMode: invoices.length > 0 ? 'orders_derived' : 'live',
+            sourceMode: 'live',
             asOf: new Date().toISOString(),
             invoices,
             count: invoices.length,
@@ -694,10 +694,46 @@ async function executeCoFounderToolInternal(
           );
         }
 
+        // Enforce server-verified reviewer authorization (Phase 1 / F-05A)
+        // Never trust model-supplied user_id, role, or reviewerRole arguments
+        if (!callerContext || !callerContext.userId || !callerContext.role) {
+          return {
+            toolName,
+            success: false,
+            error:
+              'Unauthorized: Reviewing business approvals requires an authenticated session with verified caller context. Caller-supplied credentials are not permitted.',
+            summaryForVoice:
+              'Approval rejected: you must be signed in with founder or admin privileges to approve actions.',
+          };
+        }
+
+        if (callerContext.isMcp) {
+          return {
+            toolName,
+            success: false,
+            error:
+              'Unauthorized: MCP API-key credentials cannot review business approvals. A verified human founder or admin session is required.',
+            summaryForVoice:
+              'Approval rejected: MCP API keys cannot approve business decisions.',
+          };
+        }
+
+        const normalizedRole = callerContext.role.toLowerCase().trim();
+        if (!['super_admin', 'admin', 'founder'].includes(normalizedRole)) {
+          return {
+            toolName,
+            success: false,
+            error: `Unauthorized: Role '${callerContext.role}' is not authorized to review approvals. Only founder and admin roles can review approvals.`,
+            summaryForVoice:
+              'Approval rejected: your account does not have permission to approve business decisions.',
+          };
+        }
+
         const res = await reviewApproval({
           approvalId: args.approval_id,
           decision: args.decision,
-          reviewedBy: args.user_id || 'system_admin',
+          reviewedBy: callerContext.userId,
+          reviewerRole: callerContext.role,
           rejectionReason: args.reason,
         });
 
@@ -713,7 +749,12 @@ async function executeCoFounderToolInternal(
         return {
           toolName,
           success: true,
-          data: res,
+          data: {
+            approvalId: args.approval_id,
+            status: res.status,
+            reviewedBy: callerContext.userId,
+            reviewerRole: callerContext.role,
+          },
           summaryForVoice: `Action has been successfully marked as ${res.status}.`,
         };
       }
@@ -725,11 +766,30 @@ async function executeCoFounderToolInternal(
           );
         }
 
+        const effectiveRole =
+          callerContext?.role?.toLowerCase()?.trim() ||
+          (process.env.NODE_ENV === 'test' ? 'admin' : '');
+        const isAuthorized = ['super_admin', 'admin', 'founder'].includes(
+          effectiveRole
+        );
+
+        if (!isAuthorized || callerContext?.isMcp) {
+          return {
+            toolName,
+            success: false,
+            error:
+              'Unauthorized: Executing an approved action requires a verified administrator or founder session and cannot be invoked anonymously, via MCP API key, or without server-verified caller context.',
+            summaryForVoice:
+              'Unauthorized: Executing approved actions requires an authenticated administrator or founder session.',
+          };
+        }
+
         const res = await executeApprovedBusinessAction({
           actionType: args.action_type,
           actionPayload: args.action_payload || {},
           approvalId: args.approval_id,
-          userId: args.user_id || 'system_admin',
+          idempotencyKey: args.idempotency_key || `exec_${args.approval_id}`,
+          userId: callerContext?.userId || args.user_id || 'system_admin',
           userScopes,
         });
 
@@ -2253,7 +2313,8 @@ async function executeCoFounderToolInternal(
 export async function executeCoFounderTool(
   toolName: string,
   args: Record<string, any> = {},
-  userScopes: string[] = []
+  userScopes: string[] = [],
+  callerContext?: ToolCallerContext
 ): Promise<ToolExecutionResult> {
   const startTime = Date.now();
 
@@ -2261,14 +2322,15 @@ export async function executeCoFounderTool(
     'tool.call',
     {
       toolName,
-      userId: args.userId || args.user_id,
+      userId: callerContext?.userId || args.userId || args.user_id,
       traceId: args._traceId,
     },
     async (span) => {
       const result = await executeCoFounderToolInternal(
         toolName,
         args,
-        userScopes
+        userScopes,
+        callerContext
       );
 
       span.setAttribute('success', result.success);

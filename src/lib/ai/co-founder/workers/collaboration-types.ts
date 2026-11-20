@@ -36,6 +36,7 @@ export interface WorkerConsultationResult {
     durationMs: number;
     depth: number;
   };
+  auditStatus?: 'persisted' | 'unavailable';
   error?: string;
 }
 
@@ -45,7 +46,8 @@ export interface CollaborationTraceRecord {
   rootConversationId?: string;
   requesterId: string;
   targetWorkerId: WorkerId;
-  status: 'pending' | 'completed' | 'failed' | 'timeout';
+  status:
+    'pending' | 'completed' | 'failed' | 'timeout' | 'cancelled' | 'rejected';
   summary?: string;
   durationMs?: number;
   createdAt: string;

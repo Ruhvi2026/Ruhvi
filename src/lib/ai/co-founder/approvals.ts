@@ -220,16 +220,36 @@ export async function reviewApproval(params: {
 }): Promise<{ success: boolean; status?: ApprovalStatus; error?: string }> {
   const supabase = getServiceClient();
 
-  // 1. Validate reviewer authority
+  // 1. Validate verified reviewer identity and authority (Fail closed)
   if (
-    params.reviewerRole &&
-    !['super_admin', 'admin', 'founder'].includes(
-      params.reviewerRole.toLowerCase()
-    )
+    !params.reviewedBy ||
+    typeof params.reviewedBy !== 'string' ||
+    params.reviewedBy.trim() === ''
   ) {
     return {
       success: false,
-      error: `Unauthorized: Role '${params.reviewerRole}' is not authorized to review approvals.`,
+      error:
+        'Unauthorized: A verified reviewer identity (reviewedBy) is required to review approvals.',
+    };
+  }
+
+  if (
+    !params.reviewerRole ||
+    typeof params.reviewerRole !== 'string' ||
+    params.reviewerRole.trim() === ''
+  ) {
+    return {
+      success: false,
+      error:
+        'Unauthorized: A verified reviewer role (reviewerRole) is required to review approvals.',
+    };
+  }
+
+  const normalizedRole = params.reviewerRole.toLowerCase().trim();
+  if (!['super_admin', 'admin', 'founder'].includes(normalizedRole)) {
+    return {
+      success: false,
+      error: `Unauthorized: Role '${params.reviewerRole}' is not authorized to review approvals. Only founder and admin roles can review approvals.`,
     };
   }
 

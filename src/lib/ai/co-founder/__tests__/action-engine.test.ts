@@ -36,6 +36,16 @@ jest.mock('@/lib/supabase/service', () => ({
               error: found ? null : new Error('Not found'),
             });
           }),
+          maybeSingle: jest.fn(function (this: any) {
+            const found = mockApprovals.find((a) => {
+              if (this._filters?.id && a.id !== this._filters.id) return false;
+              return true;
+            });
+            return Promise.resolve({
+              data: found || null,
+              error: null,
+            });
+          }),
           update: jest.fn(function (this: any, fields: any) {
             const filters: Record<string, any> = {};
             const builder: any = {
@@ -43,14 +53,29 @@ jest.mock('@/lib/supabase/service', () => ({
                 filters[col] = val;
                 return builder;
               },
+              gt: (col: string, val: any) => {
+                filters[`${col}_gt`] = val;
+                return builder;
+              },
+              select: () => builder,
               then: (resolve: any, reject?: any) => {
+                const updated: any[] = [];
                 mockApprovals.forEach((a) => {
-                  const match = Object.entries(filters).every(
-                    ([k, v]) => a[k] === v
-                  );
-                  if (match) Object.assign(a, fields);
+                  let match = true;
+                  for (const [k, v] of Object.entries(filters)) {
+                    if (k.endsWith('_gt')) {
+                      const actualCol = k.replace('_gt', '');
+                      if (new Date(a[actualCol]) <= new Date(v)) match = false;
+                    } else if (a[k] !== v) {
+                      match = false;
+                    }
+                  }
+                  if (match) {
+                    Object.assign(a, fields);
+                    updated.push(a);
+                  }
                 });
-                return Promise.resolve({ data: null, error: null }).then(
+                return Promise.resolve({ data: updated, error: null }).then(
                   resolve,
                   reject
                 );

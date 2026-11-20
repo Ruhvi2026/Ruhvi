@@ -293,11 +293,14 @@ describe('Phase 3: Remove Demo/Hardcoded Data from Live AI Tool Paths (F-02)', (
         {},
         adminScopes
       );
+      // Corrective review F-02: Ordinary orders must NOT be fabricated into tax invoices
       expect(result.success).toBe(true);
-      expect(result.data.sourceMode).toBe('orders_derived');
-      expect(result.data.count).toBe(1);
-      expect(result.data.invoices[0].invoiceNumber).toBe('INV-ORD-99');
-      expect(result.summaryForVoice).toContain('derived from orders');
+      expect(result.data.sourceMode).toBe('live');
+      expect(result.data.count).toBe(0);
+      expect(result.data.invoices.length).toBe(0);
+      expect(result.summaryForVoice).toContain(
+        'No authoritative GST tax invoices'
+      );
     });
 
     it('handles zero orders and zero invoices truthfully', async () => {
@@ -309,7 +312,7 @@ describe('Phase 3: Remove Demo/Hardcoded Data from Live AI Tool Paths (F-02)', (
       expect(result.success).toBe(true);
       expect(result.data.count).toBe(0);
       expect(result.summaryForVoice).toContain(
-        'No invoice or completed order records found'
+        'No authoritative GST tax invoices have been issued in the accounts system yet'
       );
     });
   });

@@ -154,19 +154,36 @@ export function resolveMemoryPrecedence(
     reason: string;
   }> = [];
 
-  // Step 1: Collect tombstones from deleted, archived, or superseded records
-  for (const c of candidates) {
-    const isInactive =
-      c.status !== 'active' ||
-      Boolean(c.metadata?.deleted_at) ||
-      Boolean(c.metadata?.purged_at) ||
-      Boolean(c.metadata?.superseded_by);
+  // Step 1: Collect tombstones
+  // Differentiate between explicit user deletion/forget (which blacklists the key)
+  // vs ordinary superseding/archiving (which only suppresses that specific older record ID)!
+  const explicitDeletedKeys = new Set<string>();
 
-    if (isInactive) {
+  // If initial tombstones passed in options, track them
+  for (const t of tombstones) {
+    explicitDeletedKeys.add(t.toLowerCase().trim());
+  }
+
+  for (const c of candidates) {
+    const isExplicitlyDeleted =
+      c.status === 'deleted' ||
+      Boolean(c.metadata?.deleted_at) ||
+      Boolean(c.metadata?.purged_at);
+
+    if (isExplicitlyDeleted) {
       tombstones.add(c.id);
       if (c.key) {
-        tombstones.add(c.key.toLowerCase().trim());
+        const normKey = c.key.toLowerCase().trim();
+        tombstones.add(normKey);
+        explicitDeletedKeys.add(normKey);
       }
+    } else if (
+      c.status === 'archived' ||
+      c.status === 'superseded' ||
+      Boolean(c.metadata?.superseded_by)
+    ) {
+      // Ordinary superseded or archived record ONLY suppresses itself, NEVER the key!
+      tombstones.add(c.id);
     }
   }
 
@@ -174,18 +191,70 @@ export function resolveMemoryPrecedence(
   const activeCandidates: UnifiedMemoryCandidate[] = [];
   for (const c of candidates) {
     const normKey = c.key ? c.key.toLowerCase().trim() : '';
-    if (
-      c.status !== 'active' ||
-      Boolean(c.metadata?.deleted_at) ||
-      Boolean(c.metadata?.purged_at) ||
-      tombstones.has(c.id) ||
-      (normKey && tombstones.has(normKey))
-    ) {
+
+    // If ID is explicitly tombstoned, suppress
+    if (tombstones.has(c.id)) {
       suppressedMemories.push({
         candidate: c,
         reason: 'tombstoned_or_deleted',
       });
       continue;
+    }
+
+    if (c.status !== 'active') {
+      suppressedMemories.push({
+        candidate: c,
+        reason: 'inactive_status',
+      });
+      continue;
+    }
+
+    // Check if key is tombstoned or explicitly deleted/forgotten
+    if (
+      normKey &&
+      (tombstones.has(normKey) || explicitDeletedKeys.has(normKey))
+    ) {
+      // Find the latest deletion timestamp among deleted records for this key
+      const deletedCandidates = candidates.filter(
+        (cand) =>
+          cand.key?.toLowerCase()?.trim() === normKey &&
+          (cand.status === 'deleted' ||
+            cand.metadata?.deleted_at ||
+            cand.metadata?.purged_at)
+      );
+
+      if (deletedCandidates.length > 0) {
+        const latestDeletionTime = deletedCandidates.reduce((maxTime, cand) => {
+          const delTime = new Date(
+            cand.metadata?.deleted_at ||
+              cand.metadata?.purged_at ||
+              cand.updatedAt ||
+              0
+          ).getTime();
+          return Math.max(maxTime, delTime);
+        }, 0);
+
+        const candidateTime = new Date(
+          c.updatedAt || c.createdAt || 0
+        ).getTime();
+
+        // If this candidate was created AFTER the deletion (explicit re-creation by owner), allow it!
+        // Otherwise, suppress it (prevents stale secondary/D1 copies from reviving a forgotten key!)
+        if (candidateTime <= latestDeletionTime) {
+          suppressedMemories.push({
+            candidate: c,
+            reason: 'tombstoned_or_deleted',
+          });
+          continue;
+        }
+      } else {
+        // Direct tombstone on key without candidate records (e.g. from options.tombstones)
+        suppressedMemories.push({
+          candidate: c,
+          reason: 'tombstoned_or_deleted',
+        });
+        continue;
+      }
     }
 
     // Step 3: Check against live E-commerce facts
@@ -398,12 +467,16 @@ export function formatMemoryContextBlock(
 export async function propagateMemoryForget(
   userId: string,
   memoryIdOrKey: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  d1Status: 'healthy' | 'unavailable' | 'unconfigured';
+  error?: string;
+}> {
   if (
     !process.env.COFOUNDER_DATA_API_CLIENT_ID &&
     process.env.COFOUNDER_DATA_API_ENABLED !== 'true'
   ) {
-    return { success: true };
+    return { success: true, d1Status: 'unconfigured' };
   }
 
   try {
@@ -411,15 +484,13 @@ export async function propagateMemoryForget(
     const client = getCofounderDataClient();
 
     // 1. Direct forget by ID
-    await client.forgetMemory(memoryIdOrKey).catch(() => {});
+    await client.forgetMemory(memoryIdOrKey);
 
     // 2. Search D1 for user_instruction with matching normalized_key or content prefix
-    const d1Search = await client
-      .searchMemories({
-        type: 'user_instruction',
-        scope: userId || 'global',
-      })
-      .catch(() => null);
+    const d1Search = await client.searchMemories({
+      type: 'user_instruction',
+      scope: userId || 'global',
+    });
 
     if (d1Search?.success && Array.isArray(d1Search.data)) {
       for (const item of d1Search.data) {
@@ -428,17 +499,17 @@ export async function propagateMemoryForget(
           item.normalized_key === memoryIdOrKey ||
           (item.content && item.content.startsWith(`${memoryIdOrKey}:`))
         ) {
-          await client.forgetMemory(item.id).catch(() => {});
+          await client.forgetMemory(item.id);
         }
       }
     }
 
-    return { success: true };
+    return { success: true, d1Status: 'healthy' };
   } catch (err: any) {
     console.warn(
       '[propagateMemoryForget] D1 forget propagation warning:',
       err?.message
     );
-    return { success: false, error: err?.message };
+    return { success: false, d1Status: 'unavailable', error: err?.message };
   }
 }
