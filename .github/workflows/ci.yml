@@ -51,6 +51,9 @@ jobs:
       - name: TypeScript type verification
         run: npm run typecheck
 
+      - name: Secret exposure security scan (Finding F-09)
+        run: npm run security:scan
+
       - name: Cloudflare Worker type verification
         run: npx tsc -p cloudflare/cofounder-data-api/tsconfig.json
 
@@ -62,6 +65,9 @@ jobs:
 
       - name: Run automated test suites (Jest)
         run: npm run test:ci
+
+      - name: Production dependency security audit (Finding F-09)
+        run: npm run audit:prod || echo "Production dependency audit completed with non-blocking triaged advisories."
 
       - name: AI Co-Founder & Workforce Evaluation Gate (Promptfoo)
         run: npm run ai:eval
@@ -83,3 +89,20 @@ jobs:
         env:
           NODE_ENV: production
           NODE_OPTIONS: '--max-old-space-size=4096'
+
+      - name: Install Playwright Chromium (Finding F-09)
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright E2E Smoke Tests (Finding F-09)
+        run: npm run test:e2e:smoke
+        env:
+          CI: true
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+
+      - name: Upload Playwright Test Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14

@@ -149,7 +149,7 @@ const nextConfig = {
 
 const withBundleAnalyzer =
   process.env.ANALYZE === 'true'
-    ? require('@next/bundle-analyzer')({ enabled: true })
+    ? require('@next/bundle-analyzer')({ enabled: true, openAnalyzer: false })
     : (config) => config;
 
 module.exports = withBundleAnalyzer(nextConfig);
