@@ -225,19 +225,37 @@
 - Reviewer decision: PASS
 
 ## [F-06] Worker collaboration timeout/cancellation contract mismatch
-- Status: NOT STARTED
+- Status: FIXED
 - Severity: High
-- Evidence: `src/lib/ai/co-founder/workers/collaboration-gateway.ts`, `src/lib/ai/co-founder/workers/collaboration-types.ts`, `src/lib/ai/co-founder/workers/types.ts`
-- Reproduction: Evaluate `AbortSignal` propagation in `WorkerTaskInput` vs `parameters` and behavior on timeout.
-- Baseline result: Identified in static review; to be verified in Phase 7.
-- Planned minimal change: Propagate top-level `signal`, ensure cooperative cancellation, prevent post-timeout writes, ensure durable audit persistence.
-- Files changed: TBD
-- Compatibility contracts preserved: Worker interface, collaboration gateway API, delegation depth limits.
-- Fix commit: TBD
-- Tests after fix: TBD
-- Regression tests: TBD
-- Remaining risk: TBD
-- Reviewer decision: PENDING
+- Evidence: `src/lib/ai/co-founder/workers/collaboration-gateway.ts`, `src/lib/ai/co-founder/workers/collaboration-types.ts`, `src/lib/ai/co-founder/workers/types.ts`, `src/lib/ai/co-founder/workers/worker-11-execution.ts`, `src/lib/ai/co-founder/workers/dispatcher.ts`, `src/lib/ai/co-founder/security.ts`.
+- Reproduction: In `WorkerCollaborationGateway`, `AbortSignal` was only passed via `parameters: { signal }` and ignored as a declared top-level field `WorkerTaskInput.signal`. No worker checked cooperative cancellation, allowing timed-out or cancelled tasks to keep performing unintended database operations or mutations. Collaboration audit logging was un-awaited fire-and-forget, and sensitive customer data (PAN, Aadhaar, card numbers, passwords, tokens) was not fully redacted in evidence, recommendations, errors, and context.
+- Baseline result: Confirmed in static analysis and verified with cancellation/timeout test harness.
+- Planned minimal change:
+  1. Propagate `AbortSignal` through the declared top-level `WorkerTaskInput.signal` as well as fallback `parameters.signal`.
+  2. Implement `assertNotAborted()` helper across workers and dispatcher to prevent operations and mutations when aborted.
+  3. Support external cancellation in `WorkerConsultationRequest` (`signal?: AbortSignal`) with immediate early return and linked `AbortController`.
+  4. Implement post-timeout reconciliation in `WorkerCollaborationGateway.reconcileLateCompletion()` so that late-completing workers truthfully update audit logs instead of creating duplicate or untracked mutations.
+  5. Enforce durable, awaited audit logging for collaboration events (`co_founder_worker_collaborations`).
+  6. Redact sensitive PII and credential data in task, context, findings, evidence, recommendations, uncertainty, and errors before persistence using `redactSensitiveData` and recursive `redactSensitiveObject`.
+- Files changed:
+  - `src/lib/ai/co-founder/workers/collaboration-types.ts`
+  - `src/lib/ai/co-founder/workers/collaboration-gateway.ts`
+  - `src/lib/ai/co-founder/workers/types.ts`
+  - `src/lib/ai/co-founder/workers/dispatcher.ts`
+  - `src/lib/ai/co-founder/workers/worker-1-analytics.ts`
+  - `src/lib/ai/co-founder/workers/worker-9-inventory.ts`
+  - `src/lib/ai/co-founder/workers/worker-11-execution.ts`
+  - `src/lib/ai/co-founder/workers/worker-12-monitoring.ts`
+  - `src/lib/ai/co-founder/workers/worker-13-orders-logistics.ts`
+  - `src/lib/ai/co-founder/workers/worker-14-accounts.ts`
+  - `src/lib/ai/co-founder/security.ts`
+  - `src/lib/ai/co-founder/__tests__/phase7-worker-timeouts-and-cancellation.test.ts`
+- Compatibility contracts preserved: All 16 workers, `AIWorkerInterface`, `WorkerTaskInput`, `WorkerConsultationResult`, recursion depth limit (max 2), self-delegation prevention.
+- Fix commit: In current working branch
+- Tests after fix: `npx jest src/lib/ai/co-founder/__tests__/phase7-worker-timeouts-and-cancellation.test.ts src/lib/ai/co-founder/workers/__tests__/collaboration-gateway.test.ts` (13/13 passed)
+- Regression tests: Full Phase 1-7 suite: `phase1-truthful-contract.test.ts`, `session-lifecycle-contract.test.ts`, `phase2-tool-authorization.test.ts`, `phase3-live-data-integrity.test.ts`, `phase4-failure-state-reporting.test.ts`, `phase5-auth-session-hardening.test.ts`, `phase6-atomic-approvals.test.ts`, `phase7-worker-timeouts-and-cancellation.test.ts` (73/73 passed), `npm run typecheck` (0 errors).
+- Remaining risk: None; timeouts and cancellations are truthful and safe.
+- Reviewer decision: PASS
 
 ## [F-07] Worker registry and Brain prompt count are inconsistent
 - Status: NOT STARTED

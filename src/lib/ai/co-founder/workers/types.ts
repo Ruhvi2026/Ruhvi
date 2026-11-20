@@ -73,6 +73,28 @@ export interface WorkerTaskInput {
   signal?: AbortSignal;
 }
 
+/**
+ * Safely check if an execution signal has been aborted, throwing an AbortError if so.
+ * Inspects both direct signal reference and fallback parameters.signal.
+ */
+export function assertNotAborted(
+  signal?: AbortSignal,
+  input?: WorkerTaskInput
+): void {
+  const activeSignal =
+    signal ||
+    input?.signal ||
+    (input?.parameters?.signal as AbortSignal | undefined);
+  if (activeSignal?.aborted) {
+    const reasonMsg = activeSignal.reason?.message || activeSignal.reason || '';
+    const message = reasonMsg
+      ? `Worker execution aborted: ${reasonMsg}`
+      : 'Worker execution aborted by cancellation signal';
+    const error = new DOMException(message, 'AbortError');
+    throw error;
+  }
+}
+
 export interface WorkerStructuredOutput {
   workerId: WorkerId;
   workerName: string;

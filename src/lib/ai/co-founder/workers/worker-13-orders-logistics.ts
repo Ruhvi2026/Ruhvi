@@ -7,6 +7,7 @@ import {
   WorkerPriority,
   WorkerStructuredOutput,
   WorkerTaskInput,
+  assertNotAborted,
 } from './types';
 import { getServiceClient } from '@/lib/supabase/service';
 
@@ -81,6 +82,7 @@ export class OrdersLogisticsWorker implements AIWorkerInterface {
   }
 
   async execute(input: WorkerTaskInput): Promise<WorkerStructuredOutput> {
+    assertNotAborted(input.signal, input);
     const timestamp = new Date().toISOString();
     const supabase = getServiceClient();
 

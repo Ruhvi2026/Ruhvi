@@ -1,6 +1,11 @@
 import 'server-only';
 
-import { WorkerId, WorkerStructuredOutput, WorkerTaskInput } from './types';
+import {
+  WorkerId,
+  WorkerStructuredOutput,
+  WorkerTaskInput,
+  assertNotAborted,
+} from './types';
 import { workerRegistry } from './registry';
 import { createApprovalRequest } from '@/lib/ai/co-founder/approvals';
 import {
@@ -54,6 +59,7 @@ export async function dispatchWorkerTask(
   }
 
   // 2. Execute assigned task on worker with performance instrumentation
+  assertNotAborted(input.signal, input);
   const startTime = Date.now();
   let result: WorkerStructuredOutput;
   try {

@@ -7,6 +7,9 @@ import { WorkerId } from './types';
 export const MAX_COLLABORATION_DEPTH = 2;
 export const DEFAULT_COLLABORATION_TIMEOUT_MS = 15000;
 
+export type WorkerConsultationStatus =
+  'success' | 'failed' | 'timeout' | 'rejected' | 'cancelled';
+
 export interface WorkerConsultationRequest {
   correlationId: string;
   requesterWorkerId: WorkerId | 'co_founder';
@@ -15,11 +18,12 @@ export interface WorkerConsultationRequest {
   context?: Record<string, any>;
   depth?: number;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface WorkerConsultationResult {
   correlationId: string;
-  status: 'success' | 'failed' | 'timeout' | 'rejected';
+  status: WorkerConsultationStatus;
   requesterWorkerId: WorkerId | 'co_founder';
   targetWorkerId: WorkerId;
   findings: string[];

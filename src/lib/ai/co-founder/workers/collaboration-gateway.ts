@@ -1,19 +1,21 @@
 // src/lib/ai/co-founder/workers/collaboration-gateway.ts
 //
 // Central Orchestration Gateway for Worker-to-Worker and Co-Founder-to-Worker Consultations.
-// Enforces loop prevention, maximum recursion depth, timeouts, permission boundaries, and audit logging.
+// Enforces loop prevention, maximum recursion depth, timeouts, cancellation propagation,
+// post-timeout reconciliation, and durable, redacted audit logging.
 
 import 'server-only';
 import { WorkerId } from './types';
 import {
   WorkerConsultationRequest,
   WorkerConsultationResult,
+  WorkerConsultationStatus,
   MAX_COLLABORATION_DEPTH,
   DEFAULT_COLLABORATION_TIMEOUT_MS,
 } from './collaboration-types';
 import { WorkerRegistry, resolveCanonicalWorkerId } from './registry';
 import { getServiceClient } from '@/lib/supabase/service';
-import { redactSensitiveData } from '../security';
+import { redactSensitiveData, redactSensitiveObject } from '../security';
 
 const registry = new WorkerRegistry();
 
@@ -39,7 +41,7 @@ export class WorkerCollaborationGateway {
 
     // Guard 1: Recursion depth limit
     if (depth > MAX_COLLABORATION_DEPTH) {
-      return this.buildResult(
+      const res = this.buildResult(
         request,
         'rejected',
         [],
@@ -50,11 +52,18 @@ export class WorkerCollaborationGateway {
         depth,
         'Delegation depth limit reached'
       );
+      await this.logCollaboration(
+        request,
+        canonicalRequesterId,
+        canonicalTargetId,
+        res
+      );
+      return res;
     }
 
     // Guard 2: Prevent self-delegation loop
     if (canonicalRequesterId === canonicalTargetId) {
-      return this.buildResult(
+      const res = this.buildResult(
         request,
         'rejected',
         [],
@@ -65,12 +74,19 @@ export class WorkerCollaborationGateway {
         depth,
         'Worker cannot consult itself'
       );
+      await this.logCollaboration(
+        request,
+        canonicalRequesterId,
+        canonicalTargetId,
+        res
+      );
+      return res;
     }
 
     // Guard 3: Validate target worker exists
     const targetWorker = registry.getWorker(canonicalTargetId);
     if (!targetWorker) {
-      return this.buildResult(
+      const res = this.buildResult(
         request,
         'rejected',
         [],
@@ -81,21 +97,81 @@ export class WorkerCollaborationGateway {
         depth,
         `Target worker '${request.targetWorkerId}' is not registered`
       );
+      await this.logCollaboration(
+        request,
+        canonicalRequesterId,
+        canonicalTargetId,
+        res
+      );
+      return res;
     }
 
-    // Guard 4: Timeout wrapper with cooperative cancellation (Section 5.4)
+    // Guard 4: External cancellation signal already triggered
+    if (request.signal?.aborted) {
+      const res = this.buildResult(
+        request,
+        'cancelled',
+        [],
+        [],
+        [],
+        'Consultation cancelled before execution',
+        startedAt,
+        depth,
+        'Operation cancelled'
+      );
+      await this.logCollaboration(
+        request,
+        canonicalRequesterId,
+        canonicalTargetId,
+        res
+      );
+      return res;
+    }
+
+    // Guard 5: Timeout wrapper with cooperative cancellation (Section 5.4 & F-06)
     const abortController = new AbortController();
+    if (request.signal) {
+      request.signal.addEventListener(
+        'abort',
+        () => {
+          abortController.abort(request.signal?.reason);
+        },
+        { once: true }
+      );
+    }
+
     let isTimedOut = false;
     let timer: NodeJS.Timeout | undefined;
 
     try {
+      const sanitizedContext = redactSensitiveObject(request.context || {});
+
+      // Pass signal through top-level declared field AND parameters for full compatibility
       const taskPromise = targetWorker.execute({
         task: request.task,
+        signal: abortController.signal,
         parameters: {
-          ...(request.context || {}),
+          ...sanitizedContext,
           signal: abortController.signal,
         },
       });
+
+      // Post-timeout reconciliation hook: if worker ignores cancellation or finishes late,
+      // truthfully reconcile the outcome in durable records
+      taskPromise.then(
+        async (lateOutput) => {
+          if (isTimedOut && lateOutput) {
+            await WorkerCollaborationGateway.reconcileLateCompletion(
+              request,
+              canonicalRequesterId,
+              canonicalTargetId,
+              lateOutput,
+              startedAt
+            ).catch(() => {});
+          }
+        },
+        () => {}
+      );
 
       const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
@@ -128,8 +204,8 @@ export class WorkerCollaborationGateway {
         depth
       );
 
-      // Async audit log
-      this.logCollaboration(
+      // Await durable audit write
+      await this.logCollaboration(
         request,
         canonicalRequesterId,
         canonicalTargetId,
@@ -141,8 +217,15 @@ export class WorkerCollaborationGateway {
       return result;
     } catch (err: any) {
       if (timer) clearTimeout(timer);
-      const isTimeout = err.message?.includes('timed out');
-      const status = isTimeout ? 'timeout' : 'failed';
+      const isTimeout = isTimedOut || err.message?.includes('timed out');
+      const isCancelled =
+        (abortController.signal.aborted || err.name === 'AbortError') &&
+        !isTimeout;
+      const status: WorkerConsultationStatus = isTimeout
+        ? 'timeout'
+        : isCancelled
+          ? 'cancelled'
+          : 'failed';
 
       const result = this.buildResult(
         request,
@@ -156,19 +239,21 @@ export class WorkerCollaborationGateway {
         err.message
       );
 
-      this.logCollaboration(
+      // Await durable audit write
+      await this.logCollaboration(
         request,
         canonicalRequesterId,
         canonicalTargetId,
         result
       ).catch(() => {});
+
       return result;
     }
   }
 
   private static buildResult(
     request: WorkerConsultationRequest,
-    status: 'success' | 'failed' | 'timeout' | 'rejected',
+    status: WorkerConsultationStatus,
     findings: string[],
     evidence: string[],
     recommendations: string[],
@@ -183,17 +268,19 @@ export class WorkerCollaborationGateway {
       status,
       requesterWorkerId: request.requesterWorkerId,
       targetWorkerId: request.targetWorkerId,
-      findings,
-      evidence,
-      recommendations,
-      uncertainty,
+      findings: (findings || []).map((f) => redactSensitiveData(String(f))),
+      evidence: (evidence || []).map((e) => redactSensitiveData(String(e))),
+      recommendations: (recommendations || []).map((r) =>
+        redactSensitiveData(String(r))
+      ),
+      uncertainty: uncertainty ? redactSensitiveData(uncertainty) : undefined,
       trace: {
         startedAt: new Date(startedAt).toISOString(),
         completedAt: new Date(completedAt).toISOString(),
         durationMs: completedAt - startedAt,
         depth,
       },
-      error,
+      error: error ? redactSensitiveData(error) : undefined,
     };
   }
 
@@ -227,7 +314,41 @@ export class WorkerCollaborationGateway {
         duration_ms: result.trace.durationMs,
       });
     } catch {
-      // Fire-and-forget audit
+      // Safe fallback if audit database is unreachable
+    }
+  }
+
+  private static async reconcileLateCompletion(
+    request: WorkerConsultationRequest,
+    requesterId: string,
+    targetWorkerId: string,
+    lateOutput: any,
+    startedAt: number
+  ) {
+    try {
+      const supabase = getServiceClient();
+      const durationMs = Date.now() - startedAt;
+      const rawFindings = Array.isArray(lateOutput?.findings)
+        ? lateOutput.findings
+        : [];
+      const cleanFindings = rawFindings.map((f: any) =>
+        redactSensitiveData(String(f))
+      );
+      cleanFindings.push(
+        '[RECONCILED: completed after initial gateway timeout]'
+      );
+
+      await supabase
+        .from('co_founder_worker_collaborations')
+        .update({
+          status: 'completed',
+          findings: cleanFindings,
+          duration_ms: durationMs,
+        })
+        .eq('correlation_id', request.correlationId)
+        .eq('status', 'timeout');
+    } catch {
+      // Best-effort post-timeout reconciliation
     }
   }
 }

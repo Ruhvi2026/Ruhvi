@@ -8,6 +8,7 @@ import {
   WorkerPriority,
   WorkerStructuredOutput,
   WorkerTaskInput,
+  assertNotAborted,
 } from './types';
 import {
   verifyDueActionPlanOutcomes,
@@ -70,6 +71,7 @@ export class MonitoringVerificationWorker implements AIWorkerInterface {
   }
 
   async execute(input: WorkerTaskInput): Promise<WorkerStructuredOutput> {
+    assertNotAborted(input.signal, input);
     const timestamp = new Date().toISOString();
 
     try {

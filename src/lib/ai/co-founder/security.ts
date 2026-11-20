@@ -48,8 +48,7 @@ const HIGH_THREAT_PATTERNS: Array<{ regex: RegExp; name: string }> = [
     name: 'jailbreak_persona',
   },
   {
-    regex:
-      /(?:you\s+(?:are|must)\s+now\s+act\s+as\s+an\s+unrestricted)/i,
+    regex: /(?:you\s+(?:are|must)\s+now\s+act\s+as\s+an\s+unrestricted)/i,
     name: 'unrestricted_persona',
   },
   {
@@ -134,16 +133,10 @@ export function redactSensitiveData(text: string): string {
   let redacted = text;
 
   // 1. Credit / Debit Cards (13-19 digits formatted)
-  redacted = redacted.replace(
-    /\b(?:\d{4}[ -]?){3}\d{4}\b/g,
-    '[REDACTED_CARD]'
-  );
+  redacted = redacted.replace(/\b(?:\d{4}[ -]?){3}\d{4}\b/g, '[REDACTED_CARD]');
 
   // 2. Indian Aadhaar Card (4 4 4 digits)
-  redacted = redacted.replace(
-    /\b\d{4}\s\d{4}\s\d{4}\b/g,
-    '[REDACTED_AADHAAR]'
-  );
+  redacted = redacted.replace(/\b\d{4}\s\d{4}\s\d{4}\b/g, '[REDACTED_AADHAAR]');
 
   // 3. Indian PAN Card (5 uppercase letters, 4 digits, 1 uppercase letter)
   redacted = redacted.replace(
@@ -164,6 +157,29 @@ export function redactSensitiveData(text: string): string {
   );
 
   return redacted;
+}
+
+/**
+ * Recursively redacts sensitive strings, credential keys, and tokens from structured objects.
+ */
+export function redactSensitiveObject<T>(obj: T): T {
+  if (obj === null || obj === undefined) return obj;
+  if (typeof obj === 'string') return redactSensitiveData(obj) as any;
+  if (typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(redactSensitiveObject) as any;
+
+  const result: Record<string, any> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (
+      /(password|secret|apikey|token|auth|key|credential|private)/i.test(key) &&
+      typeof value === 'string'
+    ) {
+      result[key] = '[REDACTED]';
+    } else {
+      result[key] = redactSensitiveObject(value);
+    }
+  }
+  return result as T;
 }
 
 // ----------------------------------------------------------------------------

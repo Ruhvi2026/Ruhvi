@@ -7,6 +7,7 @@ import {
   WorkerPriority,
   WorkerStructuredOutput,
   WorkerTaskInput,
+  assertNotAborted,
 } from './types';
 import { computeGstr3bSummary } from '@/lib/accounts/gstr3b-engine';
 import {
@@ -69,6 +70,7 @@ export class AccountsTaxWorker implements AIWorkerInterface {
   }
 
   async execute(input: WorkerTaskInput): Promise<WorkerStructuredOutput> {
+    assertNotAborted(input.signal, input);
     const findings: string[] = [];
     const evidence: string[] = [];
     const problems: string[] = [];

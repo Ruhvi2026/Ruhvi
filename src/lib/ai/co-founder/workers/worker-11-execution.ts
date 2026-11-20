@@ -7,6 +7,7 @@ import {
   WorkerPriority,
   WorkerStructuredOutput,
   WorkerTaskInput,
+  assertNotAborted,
 } from './types';
 import { executeApprovedBusinessAction } from '@/lib/ai/co-founder/action-engine';
 import { executeActionPlanToTaskManager } from '@/lib/ai/co-founder/action-planner';
@@ -49,6 +50,7 @@ export class ExecutionWorker implements AIWorkerInterface {
   }
 
   async execute(input: WorkerTaskInput): Promise<WorkerStructuredOutput> {
+    assertNotAborted(input.signal, input);
     const timestamp = new Date().toISOString();
     const params = input.parameters || {};
 
@@ -95,6 +97,7 @@ export class ExecutionWorker implements AIWorkerInterface {
     }
 
     try {
+      assertNotAborted(input.signal, input);
       // Branch 1: Execute Approved Action Plan to Task Manager
       if (planId) {
         const planResult = await executeActionPlanToTaskManager(
@@ -220,6 +223,8 @@ export class ExecutionWorker implements AIWorkerInterface {
           timestamp,
         };
       }
+
+      assertNotAborted(input.signal, input);
 
       const actionResult = await executeApprovedBusinessAction({
         actionType,

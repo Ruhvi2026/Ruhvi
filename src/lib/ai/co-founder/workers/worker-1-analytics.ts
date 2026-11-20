@@ -7,6 +7,7 @@ import {
   WorkerPriority,
   WorkerStructuredOutput,
   WorkerTaskInput,
+  assertNotAborted,
 } from './types';
 import {
   getStoreAnalytics,
@@ -52,6 +53,7 @@ export class AnalyticsPerformanceWorker implements AIWorkerInterface {
   }
 
   async execute(input: WorkerTaskInput): Promise<WorkerStructuredOutput> {
+    assertNotAborted(input.signal, input);
     const timestamp = new Date().toISOString();
     const timeframe = (input.timeframe ||
       input.parameters?.timeframe ||
