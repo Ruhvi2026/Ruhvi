@@ -28,6 +28,14 @@ import type { ConfirmationResult } from 'firebase/auth';
 import toast from 'react-hot-toast';
 import { ecommerceEvent } from '@/lib/gtag';
 import MetaPixel from '@/components/MetaPixel';
+import {
+  FREE_SHIPPING_THRESHOLD,
+  PARTIAL_COD_DEPOSIT_RATE,
+  PARTIAL_COD_THRESHOLD,
+  STANDARD_COD_FEE,
+  STANDARD_SHIPPING_FEE,
+  VIP_MEMBERSHIP_FEE,
+} from '@/lib/orders/pricing';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -351,17 +359,17 @@ export default function CheckoutPage() {
   const coinsBalance = Number(profile?.reward_coins) || 0; // 10 coins = ₹1
   const maxCoinsRedeemableValue = Math.floor(coinsBalance / 10);
 
-  // Shipping & Cost calculations
-  const FREE_SHIPPING_THRESHOLD = 1000;
+  // Shipping & Cost calculations (using canonical constants)
   const isVipMember = Boolean(profile?.is_vip);
-  const priveMembershipFee = includePriveMembership && !isVipMember ? 500 : 0;
+  const priveMembershipFee =
+    includePriveMembership && !isVipMember ? VIP_MEMBERSHIP_FEE : 0;
   const shippingCharge =
     isVipMember ||
     includePriveMembership ||
     subtotal >= FREE_SHIPPING_THRESHOLD ||
     items.length === 0
       ? 0
-      : 49;
+      : STANDARD_SHIPPING_FEE;
 
   // Coupon Math
   const couponDiscount = appliedCoupon ? appliedCoupon.discount : 0;
@@ -375,7 +383,8 @@ export default function CheckoutPage() {
   }
 
   // Pre-Wallet Total
-  const codCharge = paymentMethod === 'cod' ? (isVipMember ? 0 : 49) : 0;
+  const codCharge =
+    paymentMethod === 'cod' ? (isVipMember ? 0 : STANDARD_COD_FEE) : 0;
   const preWalletTotal =
     Math.max(0, subtotalAfterCoupon - coinsDiscount) +
     shippingCharge +
@@ -604,10 +613,29 @@ export default function CheckoutPage() {
       if (
         paymentMethod === 'paytm' ||
         paymentMethod === 'phonepe' ||
-        (paymentMethod === 'cod' && totalPayable > 2000)
+        (paymentMethod === 'cod' &&
+          (totalPayable > PARTIAL_COD_THRESHOLD || priveMembershipFee > 0))
       ) {
         const isPartialCod = paymentMethod === 'cod';
-        const onlineAmount = isPartialCod ? totalPayable * 0.1 : totalPayable;
+        let onlineAmount = totalPayable;
+        if (isPartialCod) {
+          if (totalPayable > PARTIAL_COD_THRESHOLD) {
+            const physicalPortion = Math.max(
+              0,
+              totalPayable - priveMembershipFee
+            );
+            onlineAmount =
+              Math.round(
+                Math.min(
+                  totalPayable,
+                  priveMembershipFee +
+                    physicalPortion * PARTIAL_COD_DEPOSIT_RATE
+                ) * 100
+              ) / 100;
+          } else {
+            onlineAmount = Math.min(totalPayable, priveMembershipFee);
+          }
+        }
         const gatewayEndpoint =
           paymentMethod === 'paytm'
             ? '/api/checkout/paytm'
@@ -631,6 +659,7 @@ export default function CheckoutPage() {
             total: totalPayable,
             wallet_used: walletDiscount,
             coins_redeemed: coinsDiscount,
+            coupon_code: appliedCoupon?.code || undefined,
             coupon_discount: couponDiscount,
             isPartialCod,
             prepaidAmount: isPartialCod ? onlineAmount : undefined,
@@ -776,6 +805,7 @@ export default function CheckoutPage() {
           codCharge,
           wallet_used: walletDiscount,
           coins_redeemed: coinsDiscount,
+          coupon_code: appliedCoupon?.code || undefined,
           coupon_discount: couponDiscount,
           total: totalPayable,
           include_vip_membership: includePriveMembership,
@@ -1757,7 +1787,7 @@ export default function CheckoutPage() {
                   <div className="flex items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/70 px-2.5 py-1 text-[11px] font-semibold text-amber-950">
                     <span>👑</span>
                     <span>
-                      Ruhvi Privé Active: Free Insured Express Delivery Applied
+                      Ruhvi Privé Active: Free Express Delivery Applied
                     </span>
                   </div>
                 )}
@@ -1873,7 +1903,7 @@ export default function CheckoutPage() {
                       day: 'numeric',
                       month: 'short',
                     })}
-                    {''} — free insured shipping
+                    {''} — free shipping
                   </p>
                 </div>
                 <div className="flex items-center justify-center space-x-1.5">

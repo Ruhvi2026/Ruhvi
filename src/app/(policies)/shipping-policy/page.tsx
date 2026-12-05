@@ -27,21 +27,19 @@ export default function ShippingPolicyPage() {
           <ul className="list-disc space-y-1.5 pl-5">
             <li>
               <strong>Standard Orders:</strong> We offer{' '}
-              <strong>Free Standard Insured Shipping</strong> on all prepaid,
-              Partial-COD, and Cash on Delivery (COD) orders with a total cart
-              value <strong>above ₹1,000</strong>.
+              <strong>Free Standard Shipping</strong> on all prepaid,
+              Partial-COD, and Cash on Delivery (COD) orders with a product
+              subtotal of <strong>₹1,000 and above</strong>.
             </li>
             <li>
-              For orders with a cart value <strong>below ₹1,000</strong>, a flat
-              shipping fee of <strong>₹49</strong> applies.
+              For orders with a product subtotal <strong>below ₹1,000</strong>,
+              a flat shipping fee of <strong>₹49</strong> applies.
             </li>
             <li>
               <strong>Ruhvi Privé VIP Members:</strong> Enjoy{' '}
-              <strong>
-                100% Free Express Insured Shipping on every single order
-              </strong>
-              , with no minimum order value threshold, plus complete waiver of
-              the COD fee.
+              <strong>100% Free Express Shipping on every single order</strong>,
+              with no minimum order value threshold, plus complete waiver of the
+              COD fee.
             </li>
             <li>
               <strong>Cash on Delivery (COD):</strong> If you choose full Cash

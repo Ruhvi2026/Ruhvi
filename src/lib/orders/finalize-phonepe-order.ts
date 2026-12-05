@@ -2,6 +2,8 @@ import { createClient as createJSClient } from '@supabase/supabase-js';
 import { sendOrderConfirmation } from '@/lib/whatsapp';
 import { sendOrderConfirmationEmail } from '@/lib/resend';
 import { debitWalletForOrder } from '@/lib/wallet/debit';
+import { redeemCoinsForOrder } from '@/lib/orders/coins';
+import { activateVipMembershipForPaidOrder } from '@/lib/orders/vip';
 import { PostHogClient } from '@/lib/posthog';
 import { createAndSendNotification } from '@/lib/notifications/service';
 
@@ -129,6 +131,36 @@ export async function finalizePhonePeOrder(
       }
     }
 
+    // Redeem Reward Coins used on this order (idempotent per order_id).
+    const coinsRedeemedRupees = Number(order.coins_redeemed) || 0;
+    if (coinsRedeemedRupees > 0 && order.user_id) {
+      try {
+        await redeemCoinsForOrder(
+          order.user_id,
+          coinsRedeemedRupees,
+          order.id,
+          order.order_number
+        );
+      } catch (coinErr: any) {
+        console.error(
+          `Failed to redeem reward coins for order ${order.order_number}:`,
+          coinErr
+        );
+      }
+    }
+
+    // Activate VIP membership ONLY after verified payment if purchased in checkout
+    if (order.vip_membership_purchased && order.user_id) {
+      try {
+        await activateVipMembershipForPaidOrder(order.user_id, order.id);
+      } catch (vipErr: any) {
+        console.error(
+          `Failed to activate VIP membership for order ${order.order_number}:`,
+          vipErr
+        );
+      }
+    }
+
     // Shared Intelligence Canonical Event Observation (Track B)
     try {
       const { observePaymentOutcome } =
@@ -186,6 +218,18 @@ export async function finalizePhonePeOrder(
 
     if (updateError) {
       console.error('Failed to mark PhonePe order as failed:', updateError);
+    }
+
+    // Activate VIP membership ONLY after verified payment if purchased in checkout
+    if (order.vip_membership_purchased && order.user_id) {
+      try {
+        await activateVipMembershipForPaidOrder(order.user_id, order.id);
+      } catch (vipErr: any) {
+        console.error(
+          `Failed to activate VIP membership for order ${order.order_number}:`,
+          vipErr
+        );
+      }
     }
 
     // Shared Intelligence Canonical Event Observation (Track B)

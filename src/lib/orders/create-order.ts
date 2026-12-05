@@ -3,6 +3,14 @@ import { createClient as createJSClient } from '@supabase/supabase-js';
 import { getServiceClient } from '@/lib/supabase/service';
 import { getServerUser } from '@/lib/auth/server';
 import { assertWalletBalance, debitWalletForOrder } from '@/lib/wallet/debit';
+import {
+  assertCoinRedemptionEligibility,
+  CoinRedemptionError,
+  redeemCoinsForOrder,
+} from '@/lib/orders/coins';
+import { calculateCanonicalOrderPricing } from '@/lib/orders/pricing';
+import { activateVipMembershipForPaidOrder } from '@/lib/orders/vip';
+import { CouponService } from '@/services/coupon.service';
 
 export class OrderError extends Error {
   status: number;
@@ -26,6 +34,7 @@ export interface OrderPayload {
   total: number;
   wallet_used?: number;
   coins_redeemed?: number;
+  coupon_code?: string;
   coupon_discount?: number;
   phonepe_merchant_transaction_id?: string;
   phonepe_transaction_id?: string;
@@ -61,16 +70,13 @@ export async function createOrder(
     paymentMethod,
     giftWrap,
     giftMessage,
-    shippingCharge,
-    codCharge,
     wallet_used,
     coins_redeemed,
+    coupon_code,
     coupon_discount,
     phonepe_merchant_transaction_id,
     phonepe_transaction_id,
     phonepe_payment_state,
-    isPartialCod,
-    prepaidAmount,
   } = payload;
 
   if (!items || items.length === 0) {
@@ -234,6 +240,15 @@ export async function createOrder(
         400
       );
     }
+    if (
+      dbProd.status &&
+      !['active', 'published'].includes(String(dbProd.status).toLowerCase())
+    ) {
+      throw new OrderError(
+        `Product "${dbProd.name}" is currently unavailable.`,
+        400
+      );
+    }
     const qty = Number(item.quantity);
     if (!qty || qty <= 0 || !Number.isInteger(qty)) {
       throw new OrderError(`Invalid quantity for product ${dbProd.name}`, 400);
@@ -242,19 +257,17 @@ export async function createOrder(
     verifiedSubtotal += realPrice * qty;
   }
 
-  // Authoritative server-calculated pricing
+  // Authoritative server-side VIP rule enforcement
   const finalSubtotal = verifiedSubtotal;
   const includeVipMembership = Boolean(payload.include_vip_membership);
-  const verifiedPriveMembershipFee = includeVipMembership ? 500 : 0;
-  let verifiedShippingCharge = Math.max(0, Number(shippingCharge || 0));
-  let verifiedCodCharge = Math.max(0, Number(codCharge || 0));
   let isServerVip = false;
+  let userEmailForCoupon: string | null = user?.email || address?.email || null;
+  let userPhoneForCoupon: string | null = address?.phone || null;
 
-  // Authoritative server-side VIP rule enforcement
   if (user) {
     const { data: vipUser } = await adminSupabase
       .from('users')
-      .select('is_vip, vip_expires_at')
+      .select('is_vip, vip_expires_at, email, phone')
       .eq('id', user.id)
       .maybeSingle();
 
@@ -264,20 +277,103 @@ export async function createOrder(
         !vipUser?.vip_expires_at ||
         new Date(vipUser.vip_expires_at).getTime() > Date.now()
       );
+    if (vipUser?.email) userEmailForCoupon = vipUser.email;
+    if (vipUser?.phone) userPhoneForCoupon = vipUser.phone;
+  }
 
-    if (isServerVip || includeVipMembership) {
-      verifiedShippingCharge = 0;
-      if (isServerVip) {
-        verifiedCodCharge = 0;
+  // Server-side coupon revalidation
+  let verifiedCouponDiscount = 0;
+  const normalizedCouponCode = coupon_code?.trim().toUpperCase();
+  if (normalizedCouponCode) {
+    const { data: couponRow, error: couponErr } = await adminSupabase
+      .from('coupons')
+      .select('*')
+      .eq('code', normalizedCouponCode)
+      .maybeSingle();
+
+    if (couponErr || !couponRow) {
+      throw new OrderError('Invalid or unrecognized coupon code.', 400);
+    }
+
+    const couponValidation = CouponService.validateCouponRecord(couponRow, {
+      code: normalizedCouponCode,
+      subtotal: finalSubtotal,
+      userEmail: userEmailForCoupon,
+      userPhone: userPhoneForCoupon,
+    });
+
+    if (!couponValidation.valid) {
+      throw new OrderError(
+        couponValidation.error || 'Coupon is not valid for this order.',
+        couponValidation.status || 400
+      );
+    }
+
+    verifiedCouponDiscount = couponValidation.discount;
+  } else if (Number(coupon_discount || 0) > 0) {
+    throw new OrderError(
+      'Coupon code is required when applying a coupon discount.',
+      400
+    );
+  }
+
+  const subtotalAfterCoupon = Math.max(
+    0,
+    finalSubtotal - verifiedCouponDiscount
+  );
+
+  // Server-side Reward Coin balance & ₹250 minimum order validation
+  const requestedCoinsRupees = Math.max(0, Number(coins_redeemed || 0));
+  let verifiedCoinsRedeemed = 0;
+  if (requestedCoinsRupees > 0) {
+    if (!user?.id) {
+      throw new OrderError('Please sign in to redeem Reward Coins.', 401);
+    }
+    try {
+      const coinValidation = await assertCoinRedemptionEligibility(
+        user.id as string,
+        requestedCoinsRupees,
+        subtotalAfterCoupon
+      );
+      verifiedCoinsRedeemed = coinValidation.rupeeDiscount;
+    } catch (coinErr: any) {
+      if (coinErr instanceof CoinRedemptionError) {
+        throw new OrderError(coinErr.message, coinErr.status);
       }
-    } else if (finalSubtotal >= 1000) {
-      verifiedShippingCharge = 0;
+      throw coinErr;
     }
   }
 
-  const verifiedCouponDiscount = Math.max(0, Number(coupon_discount || 0));
-  const verifiedWalletUsed = Math.max(0, Number(wallet_used || 0));
-  const verifiedCoinsRedeemed = Math.max(0, Number(coins_redeemed || 0));
+  // Authoritative canonical pricing calculation
+  const pricing = calculateCanonicalOrderPricing({
+    subtotal: finalSubtotal,
+    itemCount: items.length,
+    paymentMethod: paymentMethod || 'phonepe',
+    isActiveVip: isServerVip,
+    includeVipMembership,
+    couponDiscount: verifiedCouponDiscount,
+    coinsDiscount: verifiedCoinsRedeemed,
+    requestedWalletUsed: Math.max(0, Number(wallet_used || 0)),
+  });
+
+  const verifiedShippingCharge = pricing.shippingCharge;
+  const verifiedCodCharge = pricing.codCharge;
+  const verifiedWalletUsed = pricing.walletUsed;
+  verifiedCoinsRedeemed = pricing.coinsDiscount;
+  const finalTotal = pricing.total;
+
+  // VIP membership is a digital service and cannot be paid purely via COD
+  if (
+    pricing.vipMembershipFee > 0 &&
+    paymentMethod === 'cod' &&
+    !phonepe_merchant_transaction_id &&
+    options.paymentStatus !== 'paid'
+  ) {
+    throw new OrderError(
+      'Ruhvi Privé VIP membership must be paid online and cannot be purchased via Cash on Delivery.',
+      400
+    );
+  }
 
   // Generate unique order number (e.g. RHV-2026-XXXX)
   const orderNumber = `RHV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -289,18 +385,6 @@ export async function createOrder(
 
   // Calculate GST amount (3% included in price for jewellery)
   const gstAmount = Math.round(finalSubtotal * 0.03);
-
-  // Authoritative total
-  const finalTotal = Math.max(
-    0,
-    finalSubtotal +
-      verifiedShippingCharge +
-      verifiedCodCharge +
-      verifiedPriveMembershipFee -
-      verifiedCouponDiscount -
-      verifiedWalletUsed -
-      verifiedCoinsRedeemed
-  );
 
   // Handle Address Insertion
   let shippingAddressId = address.id;
@@ -339,9 +423,12 @@ export async function createOrder(
 
   const defaultPaymentStatus =
     simulatedPhonePe &&
-    (paymentMethod === 'phonepe' || (paymentMethod === 'cod' && isPartialCod))
+    (paymentMethod === 'phonepe' ||
+      (paymentMethod === 'cod' && pricing.isPartialCod))
       ? 'paid'
       : 'pending';
+
+  const resolvedPaymentStatus = options.paymentStatus || defaultPaymentStatus;
 
   const orderPayloadToInsert: any = {
     user_id: user!.id,
@@ -356,24 +443,17 @@ export async function createOrder(
     gst_amount: gstAmount,
     total: finalTotal,
     payment_method: paymentMethod || 'phonepe',
-    payment_status: options.paymentStatus || defaultPaymentStatus,
-    prepaid_amount: isPartialCod
-      ? (prepaidAmount ?? finalTotal)
-      : paymentMethod === 'phonepe' || paymentMethod === 'paytm'
-        ? finalTotal
-        : 0,
-    cod_balance: isPartialCod
-      ? Math.max(0, finalTotal - (prepaidAmount || 0))
-      : paymentMethod === 'cod'
-        ? finalTotal
-        : 0,
+    payment_status: resolvedPaymentStatus,
+    prepaid_amount: pricing.prepaidAmount,
+    cod_balance: pricing.codBalance,
     gift_wrap: giftWrap,
     gift_message: giftMessage,
     shipping_address_id: shippingAddressId,
     phonepe_merchant_transaction_id: phonepe_merchant_transaction_id || null,
     phonepe_transaction_id: phonepe_transaction_id || null,
     phonepe_payment_state: phonepe_payment_state || null,
-    is_vip: Boolean(isServerVip || includeVipMembership),
+    is_vip: Boolean(isServerVip || pricing.vipMembershipFee > 0),
+    vip_membership_purchased: pricing.vipMembershipFee > 0,
   };
 
   let { data: insertedOrder, error: orderError } = await supabase
@@ -383,8 +463,9 @@ export async function createOrder(
     .single();
 
   if (orderError && orderError.code === '42703') {
-    // If column is_vip does not exist yet on orders table, fallback cleanly
+    // If columns is_vip / vip_membership_purchased do not exist yet on orders table, fallback cleanly
     delete orderPayloadToInsert.is_vip;
+    delete orderPayloadToInsert.vip_membership_purchased;
     const retry = await supabase
       .from('orders')
       .insert(orderPayloadToInsert)
@@ -399,12 +480,12 @@ export async function createOrder(
     throw new OrderError('Failed to create order in database', 500);
   }
 
-  // Debit wallet if wallet was used and the order is finalized at creation
-  const shouldDebitWalletNow =
-    Number(verifiedWalletUsed || 0) > 0 &&
-    (defaultPaymentStatus === 'paid' ||
-      (paymentMethod === 'cod' && !isPartialCod));
-  if (shouldDebitWalletNow) {
+  // Debit wallet & Reward Coins if finalized at creation
+  const shouldDebitAtCreation =
+    resolvedPaymentStatus === 'paid' ||
+    (paymentMethod === 'cod' && !pricing.isPartialCod);
+
+  if (Number(verifiedWalletUsed || 0) > 0 && shouldDebitAtCreation) {
     try {
       await debitWalletForOrder(
         user!.id as string,
@@ -421,6 +502,31 @@ export async function createOrder(
       throw new OrderError(
         'Failed to redeem wallet balance. Please try again.',
         500
+      );
+    }
+  }
+
+  if (
+    Number(verifiedCoinsRedeemed || 0) > 0 &&
+    shouldDebitAtCreation &&
+    user?.id
+  ) {
+    try {
+      await redeemCoinsForOrder(
+        user.id as string,
+        verifiedCoinsRedeemed,
+        insertedOrder.id,
+        orderNumber
+      );
+    } catch (coinDebitErr: any) {
+      console.error(
+        `Failed to redeem reward coins for order ${orderNumber}:`,
+        coinDebitErr
+      );
+      throw new OrderError(
+        coinDebitErr?.message ||
+          'Failed to redeem Reward Coins. Please try again.',
+        coinDebitErr?.status || 500
       );
     }
   }
@@ -445,25 +551,20 @@ export async function createOrder(
     console.error('Failed to save order items:', itemsError);
   }
 
-  // Authoritatively activate Ruhvi Privé VIP membership if purchased during checkout
-  if (includeVipMembership && user?.id) {
+  // Activate Ruhvi Privé VIP membership ONLY when payment is verified/paid
+  if (
+    pricing.vipMembershipFee > 0 &&
+    user?.id &&
+    resolvedPaymentStatus === 'paid'
+  ) {
     try {
-      const oneYearFromNow = new Date(
-        Date.now() + 365 * 24 * 60 * 60 * 1000
-      ).toISOString();
-      await adminSupabase
-        .from('users')
-        .update({
-          is_vip: true,
-          vip_joined_at: new Date().toISOString(),
-          vip_expires_at: oneYearFromNow,
-          vip_source: 'checkout_upsell',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
+      await activateVipMembershipForPaidOrder(
+        user.id as string,
+        insertedOrder.id
+      );
     } catch (vipErr) {
       console.error(
-        'Failed to activate VIP membership on order checkout:',
+        'Failed to activate VIP membership on paid order checkout:',
         vipErr
       );
     }
@@ -487,15 +588,13 @@ export async function createOrder(
         itemCount: orderItemsToInsert.length,
         total: finalTotal,
         paymentMethod: paymentMethod || 'phonepe',
-        isPartialCod,
-        prepaidAmount: isPartialCod ? prepaidAmount : undefined,
-        codBalance: isPartialCod
-          ? Math.max(0, finalTotal - (prepaidAmount || 0))
-          : undefined,
+        isPartialCod: pricing.isPartialCod,
+        prepaidAmount: pricing.isPartialCod ? pricing.prepaidAmount : undefined,
+        codBalance: pricing.isPartialCod ? pricing.codBalance : undefined,
       },
     });
 
-    if (paymentMethod === 'cod' && !isPartialCod) {
+    if (paymentMethod === 'cod' && !pricing.isPartialCod) {
       const { observePaymentOutcome } =
         await import('@/lib/intelligence/payment-events');
       await observePaymentOutcome({
@@ -533,7 +632,9 @@ export async function createOrder(
     gst_amount: gstAmount,
     total: finalTotal,
     payment_method: paymentMethod || 'phonepe',
-    payment_status: options.paymentStatus || defaultPaymentStatus,
+    payment_status: resolvedPaymentStatus,
+    prepaid_amount: pricing.prepaidAmount,
+    cod_balance: pricing.codBalance,
     gift_wrap: giftWrap,
     gift_message: giftMessage,
     shipping_address: address,

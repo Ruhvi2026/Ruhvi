@@ -2,6 +2,8 @@ import { createClient as createJSClient } from '@supabase/supabase-js';
 import { sendOrderConfirmation } from '@/lib/whatsapp';
 import { sendOrderConfirmationEmail } from '@/lib/resend';
 import { debitWalletForOrder } from '@/lib/wallet/debit';
+import { redeemCoinsForOrder } from '@/lib/orders/coins';
+import { activateVipMembershipForPaidOrder } from '@/lib/orders/vip';
 import { PostHogClient } from '@/lib/posthog';
 import { createAndSendNotification } from '@/lib/notifications/service';
 
@@ -117,6 +119,29 @@ export async function finalizePaytmOrder(
         order.id
       ).catch((err) =>
         console.error('Failed to debit wallet for Paytm order:', err)
+      );
+    }
+
+    // Debit Reward Coins if used (idempotent per order_id)
+    if (
+      order.coins_redeemed &&
+      Number(order.coins_redeemed) > 0 &&
+      order.user_id
+    ) {
+      redeemCoinsForOrder(
+        order.user_id,
+        Number(order.coins_redeemed),
+        order.id,
+        order.order_number
+      ).catch((err) =>
+        console.error('Failed to debit reward coins for Paytm order:', err)
+      );
+    }
+
+    // Activate VIP membership ONLY after verified payment if purchased in checkout
+    if (order.vip_membership_purchased && order.user_id) {
+      activateVipMembershipForPaidOrder(order.user_id, order.id).catch((err) =>
+        console.error('Failed to activate VIP membership for Paytm order:', err)
       );
     }
 

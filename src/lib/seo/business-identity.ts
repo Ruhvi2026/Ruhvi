@@ -55,21 +55,24 @@ export function getCanonicalBusinessAddress(): CanonicalAddress {
   if (envAddress) {
     return {
       line1: envAddress,
-      city: 'Mumbai',
-      state: 'Maharashtra',
+      city: 'Sodepur, North 24 PGS',
+      state: 'West Bengal',
+      postalCode: '700114',
       country: 'India',
       formatted: envAddress,
       isCustomConfigured: true,
     };
   }
 
-  // Canonical registered atelier location (without fictitious street numbers)
+  // Canonical verified business address
   return {
-    line1: 'Ruhvi Jewels',
-    city: 'Mumbai',
-    state: 'Maharashtra',
+    line1: '18, Thakur Nitya Gopal Road, Panihati, Sodepur',
+    city: 'North 24 PGS',
+    state: 'West Bengal',
+    postalCode: '700114',
     country: 'India',
-    formatted: 'Ruhvi Jewels, Mumbai, Maharashtra, India',
+    formatted:
+      '18, Thakur Nitya Gopal Road, Panihati, Sodepur, North 24 PGS - 700114, West Bengal, India',
     isCustomConfigured: false,
   };
 }

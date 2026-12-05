@@ -1,6 +1,10 @@
 import {
+  assertCoinRedemptionEligibility,
   awardCoinsForDeliveredOrder,
+  calculateEarnedCoins,
   clawbackCoinsForCancelledOrReturnedOrder,
+  CoinRedemptionError,
+  redeemCoinsForOrder,
 } from '../coins';
 
 jest.mock('@/lib/supabase/service', () => ({
@@ -80,7 +84,7 @@ describe('Coins Engine', () => {
       expect(result.coins).toBe(0);
     });
 
-    it('awards standard 10x coins for non-VIP customers', async () => {
+    it('awards standard 1% coins (0.1 per ₹1) for non-VIP customers', async () => {
       const orderSelect = {
         eq: jest.fn().mockReturnValue({
           maybeSingle: jest.fn().mockResolvedValue({
@@ -88,7 +92,8 @@ describe('Coins Engine', () => {
               id: 'ord-1',
               user_id: 'usr-1',
               order_number: 'RHV-1001',
-              subtotal: 500,
+              subtotal: 1000,
+              coupon_discount: 0,
             },
             error: null,
           }),
@@ -127,21 +132,21 @@ describe('Coins Engine', () => {
         return {};
       });
 
-      // 500 subtotal * 10 multiplier = 5000 coins (₹500 value / 10% = ₹50 value in coins)
+      // ₹1,000 eligible spend * 0.1 = 100 coins (₹10 value / 1%)
       const result = await awardCoinsForDeliveredOrder('ord-1');
       expect(result.awarded).toBe(true);
       expect(result.isVip).toBe(false);
-      expect(result.coins).toBe(5000);
+      expect(result.coins).toBe(100);
       expect(ledgerInsert).toHaveBeenCalledWith(
         expect.objectContaining({
           user_id: 'usr-1',
-          amount: 5000,
+          amount: 100,
           type: 'earned',
         })
       );
     });
 
-    it('awards 20x (2X) coins for active VIP customers', async () => {
+    it('awards 2% (2X) coins for active VIP customers', async () => {
       const orderSelect = {
         eq: jest.fn().mockReturnValue({
           maybeSingle: jest.fn().mockResolvedValue({
@@ -150,6 +155,7 @@ describe('Coins Engine', () => {
               user_id: 'usr-vip',
               order_number: 'RHV-VIP1',
               subtotal: 1000,
+              coupon_discount: 0,
             },
             error: null,
           }),
@@ -192,17 +198,89 @@ describe('Coins Engine', () => {
         return {};
       });
 
-      // 1000 subtotal * 20 multiplier = 20,000 coins (2X Privé bonus)
+      // ₹1,000 eligible spend * 0.2 = 200 coins (2X Privé bonus)
       const result = await awardCoinsForDeliveredOrder('ord-vip');
       expect(result.awarded).toBe(true);
       expect(result.isVip).toBe(true);
-      expect(result.coins).toBe(20000);
+      expect(result.coins).toBe(200);
       expect(ledgerInsert).toHaveBeenCalledWith(
         expect.objectContaining({
           user_id: 'usr-vip',
-          amount: 20000,
+          amount: 200,
           type: 'earned',
           description: expect.stringContaining('2X Reward Coins (Ruhvi Privé)'),
+        })
+      );
+    });
+
+    it('preserves decimal coins and deducts coupon discount from eligible spend', async () => {
+      expect(calculateEarnedCoins(1500, false)).toBe(150);
+      expect(calculateEarnedCoins(1500, true)).toBe(300);
+      expect(calculateEarnedCoins(1562, false)).toBe(156.2);
+      expect(calculateEarnedCoins(1562, true)).toBe(312.4);
+
+      const orderSelect = {
+        eq: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({
+            data: {
+              id: 'ord-dec',
+              user_id: 'usr-exp',
+              order_number: 'RHV-DEC1',
+              subtotal: 1762,
+              coupon_discount: 200,
+            },
+            error: null,
+          }),
+        }),
+      };
+
+      const ledgerSelect = {
+        eq: jest.fn().mockReturnThis(),
+        ilike: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+      };
+
+      // Expired VIP falls back to Standard 1% rate
+      const userSelect = {
+        eq: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({
+            data: {
+              id: 'usr-exp',
+              is_vip: true,
+              vip_expires_at: new Date(Date.now() - 86400000).toISOString(),
+            },
+            error: null,
+          }),
+        }),
+      };
+
+      const ledgerInsert = jest.fn().mockResolvedValue({ error: null });
+
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'orders')
+          return { select: jest.fn().mockReturnValue(orderSelect) };
+        if (table === 'reward_coin_ledger') {
+          return {
+            select: jest.fn().mockReturnValue(ledgerSelect),
+            insert: ledgerInsert,
+          };
+        }
+        if (table === 'users')
+          return { select: jest.fn().mockReturnValue(userSelect) };
+        return {};
+      });
+
+      // (1762 - 200) = 1562 -> 156.2 coins at Standard 1%
+      const result = await awardCoinsForDeliveredOrder('ord-dec');
+      expect(result.awarded).toBe(true);
+      expect(result.isVip).toBe(false);
+      expect(result.coins).toBe(156.2);
+      expect(ledgerInsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'usr-exp',
+          amount: 156.2,
+          type: 'earned',
         })
       );
     });
@@ -300,6 +378,105 @@ describe('Coins Engine', () => {
           description: expect.stringContaining(
             'Reward Coins Clawback Reversal'
           ),
+        })
+      );
+    });
+  });
+
+  describe('7-day post-delivery hold & redemption integrity', () => {
+    it('holds coins when delivered_at is within 7 days', async () => {
+      const recentDelivery = new Date(
+        Date.now() - 2 * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const orderSelect = {
+        eq: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({
+            data: {
+              id: 'ord-recent',
+              user_id: 'usr-1',
+              order_number: 'RHV-REC1',
+              subtotal: 1000,
+              coupon_discount: 0,
+              status: 'delivered',
+              delivered_at: recentDelivery,
+            },
+            error: null,
+          }),
+        }),
+      };
+
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'orders')
+          return { select: jest.fn().mockReturnValue(orderSelect) };
+        return {};
+      });
+
+      const result = await awardCoinsForDeliveredOrder('ord-recent');
+      expect(result.awarded).toBe(false);
+      expect(result.coins).toBe(0);
+    });
+
+    it('rejects coin redemption below ₹250 eligible product subtotal', async () => {
+      await expect(
+        assertCoinRedemptionEligibility('usr-1', 10, 249)
+      ).rejects.toThrow(CoinRedemptionError);
+    });
+
+    it('rejects coin redemption when user has insufficient balance', async () => {
+      mockSupabase.from.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            maybeSingle: jest.fn().mockResolvedValue({
+              data: { reward_coins: 50 }, // ₹5 max
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      await expect(
+        assertCoinRedemptionEligibility('usr-1', 20, 500)
+      ).rejects.toThrow('Insufficient Reward Coins balance');
+    });
+
+    it('debits exact coin count (10x rupee discount) idempotently', async () => {
+      const existingCheck = {
+        eq: jest.fn().mockReturnThis(),
+        maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+      };
+      const userCheck = {
+        eq: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({
+            data: { reward_coins: 200 },
+            error: null,
+          }),
+        }),
+      };
+      const ledgerInsert = jest.fn().mockResolvedValue({ error: null });
+
+      let callCount = 0;
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'reward_coin_ledger') {
+          callCount++;
+          if (callCount === 1) {
+            return { select: jest.fn().mockReturnValue(existingCheck) };
+          }
+          return { insert: ledgerInsert };
+        }
+        if (table === 'users') {
+          return { select: jest.fn().mockReturnValue(userCheck) };
+        }
+        return {};
+      });
+
+      const res = await redeemCoinsForOrder('usr-1', 15.6, 'ord-1', 'RHV-1001');
+      expect(res).toEqual({ debited: true, coinsDebited: 156 });
+      expect(ledgerInsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'usr-1',
+          order_id: 'ord-1',
+          amount: 156,
+          type: 'redeemed',
         })
       );
     });

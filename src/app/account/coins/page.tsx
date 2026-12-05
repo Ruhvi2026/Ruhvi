@@ -15,10 +15,7 @@ import { getAuthoritativeCustomerUuid } from '@/lib/intelligence/customer-identi
 
 export default function RewardCoinsPage() {
   const { user, profile, loading: authLoading } = useAuth();
-  const coins = Number(profile?.reward_coins) || 0;
-
-  // 10 coins = ₹1
-  const rupeeValue = coins / 10;
+  const coins = Number(profile?.reward_coins) || 0; // 10 coins = ₹1
 
   const [ledger, setLedger] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -132,8 +129,8 @@ export default function RewardCoinsPage() {
               <h1 className="font-serif text-4xl font-bold sm:text-5xl">
                 {coins}
               </h1>
-              <span className="text-lg font-semibold text-yellow-300">
-                ≈ ₹{rupeeValue.toFixed(2)}
+              <span className="text-sm font-semibold uppercase tracking-wider text-yellow-300">
+                Reward Coins
               </span>
             </div>
           </div>
@@ -143,8 +140,10 @@ export default function RewardCoinsPage() {
           <div className="flex items-start space-x-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
             <p className="leading-relaxed text-yellow-100/90">
-              Earn <strong className="text-yellow-300">10% back</strong> in
-              reward coins on every purchase. Minimum order ₹250 to redeem.
+              Earn{' '}
+              <strong className="text-yellow-300">1% in Reward Coins</strong>{' '}
+              (2% for Ruhvi Privé VIP) on main jewellery products. Minimum ₹250
+              product order to redeem.
             </p>
           </div>
         </div>
@@ -217,8 +216,11 @@ export default function RewardCoinsPage() {
             <div className="flex items-start space-x-3">
               <HelpCircle className="mt-0.5 h-5 w-5 shrink-0 text-stone-400" />
               <p>
-                Coins are credited after the 7-day return window of your order
-                closes.
+                Reward Coins and post-delivery referral/wallet rewards are not
+                credited on delivery — they are credited only after the 7-day
+                return window closes with no return or cancellation request. If
+                a return is requested, rewards are placed on hold, and if the
+                return is confirmed, no rewards are credited.
               </p>
             </div>
             <div className="flex items-start space-x-3">

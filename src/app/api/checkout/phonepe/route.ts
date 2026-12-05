@@ -22,9 +22,11 @@ export async function POST(req: Request) {
       total,
       wallet_used,
       coins_redeemed,
+      coupon_code,
       coupon_discount,
       isPartialCod,
       prepaidAmount,
+      include_vip_membership,
     } = body;
 
     if (!amount || amount <= 0) {
@@ -84,9 +86,11 @@ export async function POST(req: Request) {
             total,
             wallet_used,
             coins_redeemed,
+            coupon_code,
             coupon_discount,
             isPartialCod,
             prepaidAmount,
+            include_vip_membership,
             phonepe_merchant_transaction_id: merchantTransactionId,
           },
           { status: 'pending', paymentStatus: 'pending' }

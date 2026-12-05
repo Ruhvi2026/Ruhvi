@@ -22,9 +22,11 @@ export async function POST(req: Request) {
       total,
       wallet_used,
       coins_redeemed,
+      coupon_code,
       coupon_discount,
       isPartialCod,
       prepaidAmount,
+      include_vip_membership,
     } = body;
 
     if (!amount || amount <= 0) {
@@ -65,9 +67,11 @@ export async function POST(req: Request) {
           total,
           wallet_used,
           coins_redeemed,
+          coupon_code,
           coupon_discount,
           isPartialCod,
           prepaidAmount,
+          include_vip_membership,
           phonepe_merchant_transaction_id: paytmOrderId,
         },
         { status: 'pending', paymentStatus: 'pending' }
@@ -92,7 +96,10 @@ export async function POST(req: Request) {
     }
 
     // Authoritative payable amount calculated strictly on server
-    const payableAmount = createdOrder?.total ?? amount;
+    const payableAmount =
+      isPartialCod || include_vip_membership
+        ? (createdOrder?.prepaid_amount ?? createdOrder?.total ?? amount)
+        : (createdOrder?.total ?? amount);
 
     // 2. Initiate Transaction with Paytm Gateway
     const initResult = await initiatePaytmTransaction({

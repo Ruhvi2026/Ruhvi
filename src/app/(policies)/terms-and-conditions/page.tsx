@@ -42,11 +42,18 @@ export default function TermsConditionsPage() {
           </p>
           <ul className="list-disc space-y-1 pl-5">
             <li>
-              <strong>Reward Coins:</strong> Earned on qualifying purchases
-              (standard 10% of product value, or 20% for Ruhvi Privé VIP
-              members). Coins are credited only after the 7-day return window
-              expires. Coins expire 100 days from the date of issue. 10 Coins =
-              ₹1. A minimum order value of ₹250 is required to redeem coins.
+              <strong>Reward Coins:</strong> Earned on qualifying main physical
+              jewellery purchases after coupon discounts (standard 1% in Reward
+              Coins, or 2% for Ruhvi Privé VIP members; excludes shipping, COD
+              fees, gift wrap, and VIP membership). Nothing is credited
+              immediately on delivery: coins and post-delivery rewards are
+              credited only after the 7-day return window completes with no
+              return or cancellation request. If a return request is submitted,
+              the reward is placed on hold; if the return is confirmed, no
+              reward is credited. Credited coins expire 100 days from the date
+              of issue. 10 Reward Coins = ₹1. A minimum eligible product
+              subtotal of ₹250 is required to redeem coins (applicable to main
+              physical products only).
             </li>
             <li>
               <strong>Wallet Cashback:</strong> You may receive cashback on
@@ -56,10 +63,10 @@ export default function TermsConditionsPage() {
             </li>
             <li>
               <strong>Referral Program:</strong> When you refer a friend, you
-              earn 500 Reward Coins (₹50 value) once their order is delivered
-              and passes the 7-day return window. Your referred friend gets ₹100
-              in Wallet balance (₹50 standard signup bonus + ₹50 referral
-              bonus).
+              earn 500 Reward Coins once their order is delivered and passes the
+              7-day return window with no return or cancellation request. Your
+              referred friend gets ₹100 in Wallet balance (₹50 standard signup
+              bonus + ₹50 referral bonus).
             </li>
             <li>
               We reserve the right to modify, expire, or cancel promotional
@@ -79,7 +86,11 @@ export default function TermsConditionsPage() {
           <ul className="list-disc space-y-1.5 pl-5">
             <li>
               <strong>Enrollment:</strong> Membership can be activated via
-              direct buy-in for ₹500 or by redeeming 1,500 Reward Coins.
+              direct online buy-in for ₹500 or by redeeming 1,500 Reward Coins.
+              Because Ruhvi Privé is a digital service, the ₹500 membership fee
+              must be paid online and cannot be purchased via Cash on Delivery
+              (if combined with a COD product order, the ₹500 membership fee is
+              paid online at checkout).
             </li>
             <li>
               <strong>Validity & Refunds:</strong> Membership remains active for
@@ -88,17 +99,18 @@ export default function TermsConditionsPage() {
             </li>
             <li>
               <strong>Core Privileges:</strong> Privé members enjoy 100% Free
-              Express Insured Shipping on all orders (no minimum basket size
-              required), zero Cash on Delivery convenience fee, 2X Accelerated
-              Reward Coins (20% coin back), an Annual Birthday Perk during
-              birthday month, and 24-Hour early access to new collection drops
-              and the exclusive Privé Vault.
+              Express Shipping on all orders (no minimum basket size required),
+              zero Cash on Delivery convenience fee, 2X Accelerated Reward Coins
+              (2% coin back on eligible product spend), an Annual Birthday Perk
+              during birthday month, and 24-Hour early access to new collection
+              drops and the exclusive Privé Vault.
             </li>
             <li>
               <strong>Safeguards:</strong> Date of Birth (DOB) is locked upon
               registration with a 30-day anti-fraud buffer. If an order is
-              returned or cancelled, the 20% bonus coins earned from that order
-              are automatically reversed.
+              returned or cancelled, any pending rewards are forfeited and any
+              previously credited bonus coins from that order are automatically
+              reversed.
             </li>
           </ul>
         </section>

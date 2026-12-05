@@ -2,14 +2,196 @@ import { getServiceClient } from '@/lib/supabase/service';
 import { logAuditEvent } from '@/lib/audit';
 
 // 10 coins = ₹1 (i.e. 1 coin = ₹0.10)
-// Standard customers earn 10% cashback value in coins (10 coins per ₹1 spend)
-// VIP customers earn 20% cashback value in coins (20 coins per ₹1 spend = 2X)
-const STANDARD_COIN_MULTIPLIER = 10;
-const VIP_COIN_MULTIPLIER = 20;
+// Standard customers earn 1% value in coins (0.1 coins per ₹1 eligible spend; e.g. ₹1,000 -> 100 coins)
+// VIP customers earn 2% value in coins (0.2 coins per ₹1 eligible spend = 2X; e.g. ₹1,000 -> 200 coins)
+export const COINS_PER_RUPEE_REDEMPTION = 10;
+export const MIN_ORDER_FOR_COIN_REDEMPTION = 250;
+export const STANDARD_COIN_RATE = 0.1;
+export const VIP_COIN_RATE = 0.2;
+
+export class CoinRedemptionError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = 'CoinRedemptionError';
+    this.status = status;
+  }
+}
+
+/**
+ * Validates that a user has enough Reward Coins and meets the ₹250 minimum
+ * eligible product subtotal to redeem `requestedRupeeDiscount` (10 Coins = ₹1).
+ * Returns the exact canonical coin count and rupee discount.
+ */
+export async function assertCoinRedemptionEligibility(
+  userId: string,
+  requestedRupeeDiscount: number,
+  eligibleProductSubtotalAfterCoupon: number
+): Promise<{ coinsToRedeem: number; rupeeDiscount: number }> {
+  const safeRequested = Math.max(0, Number(requestedRupeeDiscount) || 0);
+  if (safeRequested <= 0) {
+    return { coinsToRedeem: 0, rupeeDiscount: 0 };
+  }
+
+  const safeEligible = Math.max(
+    0,
+    Number(eligibleProductSubtotalAfterCoupon) || 0
+  );
+  if (safeEligible < MIN_ORDER_FOR_COIN_REDEMPTION) {
+    throw new CoinRedemptionError(
+      `Minimum eligible product order of ₹${MIN_ORDER_FOR_COIN_REDEMPTION} is required to redeem Reward Coins.`,
+      400
+    );
+  }
+
+  const supabase = getServiceClient();
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('reward_coins')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (userErr || !userRow) {
+    throw new CoinRedemptionError(
+      'Failed to verify Reward Coins balance.',
+      500
+    );
+  }
+
+  const availableCoins = Math.max(0, Number(userRow.reward_coins) || 0);
+  const maxRupeeFromCoins =
+    Math.round((availableCoins / COINS_PER_RUPEE_REDEMPTION) * 100) / 100;
+  const clampedRupeeDiscount = Math.min(safeRequested, safeEligible);
+
+  if (clampedRupeeDiscount > maxRupeeFromCoins + 0.001) {
+    throw new CoinRedemptionError(
+      `Insufficient Reward Coins balance. Available: ${availableCoins} coins.`,
+      400
+    );
+  }
+
+  const finalRupeeDiscount =
+    Math.round(Math.min(clampedRupeeDiscount, maxRupeeFromCoins) * 100) / 100;
+  const coinsToRedeem =
+    Math.round(finalRupeeDiscount * COINS_PER_RUPEE_REDEMPTION * 100) / 100;
+
+  return { coinsToRedeem, rupeeDiscount: finalRupeeDiscount };
+}
+
+/**
+ * Idempotently debits Reward Coins from `reward_coin_ledger` for an order.
+ * Guarded by both pre-check and DB partial unique index on (order_id) WHERE type='redeemed'.
+ */
+export async function redeemCoinsForOrder(
+  userId: string,
+  rupeeDiscount: number,
+  orderId: string,
+  orderNumber?: string
+): Promise<{ debited: boolean; coinsDebited: number }> {
+  const safeRupee = Math.max(0, Number(rupeeDiscount) || 0);
+  if (safeRupee <= 0) {
+    return { debited: false, coinsDebited: 0 };
+  }
+
+  const coinsToDebit =
+    Math.round(safeRupee * COINS_PER_RUPEE_REDEMPTION * 100) / 100;
+  if (coinsToDebit <= 0) {
+    return { debited: false, coinsDebited: 0 };
+  }
+
+  const supabase = getServiceClient();
+
+  // 1. Idempotency pre-check
+  const { data: existing } = await supabase
+    .from('reward_coin_ledger')
+    .select('id')
+    .eq('order_id', orderId)
+    .eq('type', 'redeemed')
+    .maybeSingle();
+
+  if (existing) {
+    return { debited: false, coinsDebited: 0 };
+  }
+
+  // 2. Balance check
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('reward_coins')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (userErr || !userRow) {
+    throw new CoinRedemptionError('Failed to check Reward Coins balance.', 500);
+  }
+
+  const availableCoins = Math.max(0, Number(userRow.reward_coins) || 0);
+  if (availableCoins + 0.001 < coinsToDebit) {
+    throw new CoinRedemptionError(
+      `Insufficient Reward Coins balance. Available: ${availableCoins} coins, required: ${coinsToDebit} coins.`,
+      400
+    );
+  }
+
+  // 3. Atomic ledger insert
+  const { error: insertErr } = await supabase
+    .from('reward_coin_ledger')
+    .insert({
+      user_id: userId,
+      order_id: orderId,
+      amount: coinsToDebit,
+      type: 'redeemed',
+      description: orderNumber
+        ? `Redeemed for Order #${orderNumber}`
+        : `Redeemed for Order ${orderId}`,
+    });
+
+  if (insertErr) {
+    if (insertErr.code === '23505') {
+      return { debited: false, coinsDebited: 0 };
+    }
+    throw new CoinRedemptionError(
+      `Failed to debit Reward Coins: ${insertErr.message}`,
+      500
+    );
+  }
+
+  await logAuditEvent({
+    portal: 'storefront',
+    action: 'REWARD_COINS_REDEEMED',
+    entityType: 'reward_coin',
+    entityId: userId,
+    changes: {
+      orderId,
+      orderNumber: orderNumber || null,
+      coinsDebited: coinsToDebit,
+      rupeeDiscount: safeRupee,
+    },
+  });
+
+  return { debited: true, coinsDebited: coinsToDebit };
+}
+
+/**
+ * Computes earned reward coins for eligible product spend with 2-decimal precision
+ * (e.g., ₹1,562 -> 156.2 coins for Standard, 312.4 coins for VIP) while avoiding
+ * IEEE-754 floating-point drift.
+ */
+export function calculateEarnedCoins(
+  eligibleSpend: number,
+  isVip: boolean
+): number {
+  const safeSpend = Math.max(0, Number(eligibleSpend) || 0);
+  const rate = isVip ? VIP_COIN_RATE : STANDARD_COIN_RATE;
+  // Convert spend to integer paise first to avoid binary float rounding errors
+  const spendPaise = Math.round(safeSpend * 100);
+  const rateTenths = isVip ? 2 : 1; // 0.2 or 0.1
+  // (spendPaise / 100) * (rateTenths / 10) = (spendPaise * rateTenths) / 1000
+  return Math.round((spendPaise * rateTenths) / 10) / 100;
+}
 
 /**
  * Authoritatively award reward coins upon order delivery.
- * Applies 2X accelerated coins (20%) for active Ruhvi Privé VIP members.
+ * Applies 2X accelerated coins (2%) for active Ruhvi Privé VIP members.
  */
 export async function awardCoinsForDeliveredOrder(orderId: string): Promise<{
   awarded: boolean;
@@ -19,15 +201,32 @@ export async function awardCoinsForDeliveredOrder(orderId: string): Promise<{
   try {
     const supabase = getServiceClient();
 
-    // 1. Fetch order details
+    // 1. Fetch order details (subtotal is physical product subtotal; excludes shipping, COD fee, gift wrap, VIP membership)
     const { data: order, error: orderErr } = await supabase
       .from('orders')
-      .select('id, user_id, order_number, subtotal')
+      .select(
+        'id, user_id, order_number, subtotal, coupon_discount, status, delivered_at'
+      )
       .eq('id', orderId)
       .maybeSingle();
 
     if (orderErr || !order || !order.user_id) {
       return { awarded: false, coins: 0, isVip: false };
+    }
+
+    // Hold / forfeit check: order must be delivered and not in return/cancel states
+    const orderStatus = (order as any).status;
+    if (orderStatus && orderStatus !== 'delivered') {
+      return { awarded: false, coins: 0, isVip: false };
+    }
+
+    // 7-day post-delivery return window check when delivered_at is tracked
+    const deliveredAt = (order as any).delivered_at;
+    if (deliveredAt) {
+      const windowMs = 7 * 24 * 60 * 60 * 1000;
+      if (Date.now() - new Date(deliveredAt).getTime() < windowMs) {
+        return { awarded: false, coins: 0, isVip: false };
+      }
     }
 
     // 2. Check if coins were already awarded for this order to prevent duplicate grants
@@ -57,8 +256,11 @@ export async function awardCoinsForDeliveredOrder(orderId: string): Promise<{
         new Date(userProfile.vip_expires_at).getTime() > Date.now()
       );
 
-    const multiplier = isVip ? VIP_COIN_MULTIPLIER : STANDARD_COIN_MULTIPLIER;
-    const coinsToAward = Math.floor(Number(order.subtotal || 0) * multiplier);
+    const eligibleSpend = Math.max(
+      0,
+      Number(order.subtotal || 0) - Number((order as any).coupon_discount || 0)
+    );
+    const coinsToAward = calculateEarnedCoins(eligibleSpend, isVip);
 
     if (coinsToAward <= 0) {
       return { awarded: false, coins: 0, isVip };
@@ -207,4 +409,57 @@ export async function clawbackCoinsForCancelledOrReturnedOrder(
     );
     return { reversed: false, coins: 0 };
   }
+}
+
+/**
+ * Scheduled job helper: finds delivered orders whose 7-day return window has
+ * elapsed, verifies there is no active/approved/completed return request, and
+ * credits Reward Coins idempotently.
+ */
+export async function processEligiblePostDeliveryRewards(): Promise<{
+  checked: number;
+  awarded: number;
+  heldForReturn: number;
+}> {
+  const supabase = getServiceClient();
+  const sevenDaysAgo = new Date(
+    Date.now() - 7 * 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  const { data: orders, error } = await supabase
+    .from('orders')
+    .select('id')
+    .eq('status', 'delivered')
+    .not('delivered_at', 'is', null)
+    .lte('delivered_at', sevenDaysAgo)
+    .limit(200);
+
+  if (error || !orders || orders.length === 0) {
+    return { checked: 0, awarded: 0, heldForReturn: 0 };
+  }
+
+  let awarded = 0;
+  let heldForReturn = 0;
+
+  for (const ord of orders) {
+    // Hold if any non-rejected return request exists for this order
+    const { data: activeReturn } = await supabase
+      .from('returns')
+      .select('id, status')
+      .eq('order_id', ord.id)
+      .in('status', ['requested', 'approved', 'received', 'completed'])
+      .maybeSingle();
+
+    if (activeReturn) {
+      heldForReturn++;
+      continue;
+    }
+
+    const res = await awardCoinsForDeliveredOrder(ord.id);
+    if (res.awarded) {
+      awarded++;
+    }
+  }
+
+  return { checked: orders.length, awarded, heldForReturn };
 }

@@ -23,9 +23,13 @@ export default function ReturnPolicyPage() {
           <p>
             We want you to love your Ruhvi jewelry. If you are not entirely
             satisfied, you can request a return within <strong>7 days</strong>{' '}
-            of the delivery date. Once the 7-day window expires, we will not be
-            able to offer a return or exchange, and any eligible Reward Coins
-            for the purchase will be credited to your account.
+            of the delivery date. Nothing is credited to Reward Coins or Wallet
+            immediately upon delivery — eligible post-delivery Reward Coins and
+            referral rewards are held during the 7-day return window and are
+            credited only after the 7 days complete with no return or
+            cancellation request. If a return request is submitted, the reward
+            is placed on hold, and if the return is confirmed, the reward is
+            forfeited.
           </p>
         </section>
 
@@ -45,10 +49,14 @@ export default function ReturnPolicyPage() {
             </li>
             <li>
               <strong>
-                IMPORTANT: Our jewelry comes with a security tag. If this tag is
-                broken, removed, or tampered with at any point within the 7
-                days, the product return is NOT applicable.
-              </strong>
+                IMPORTANT: Our jewelry comes with a security tag. For
+                change-of-mind returns, if this tag is broken, removed, or
+                tampered with at any point within the 7 days, the product return
+                is NOT applicable.
+              </strong>{' '}
+              (This does not limit your right to report an item that arrived
+              damaged, defective, or incorrect — please share clear unboxing
+              photos/videos with our support team within 48 hours of delivery.)
             </li>
             <li>
               The item must be in its original packaging (including boxes,

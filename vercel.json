@@ -11,6 +11,10 @@
     {
       "path": "/api/cron/workforce-performance-audit",
       "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/cron/post-delivery-rewards",
+      "schedule": "0 6 * * *"
     }
   ]
 }

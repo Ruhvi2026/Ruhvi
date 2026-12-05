@@ -69,10 +69,31 @@ export async function POST(request: Request) {
       );
     }
 
-    const { error: updateError } = await supabase
+    const updatePayload: Record<string, any> = {
+      status: newStatus,
+      updated_at: new Date().toISOString(),
+    };
+    if (newStatus === 'delivered') {
+      updatePayload.delivered_at = new Date().toISOString();
+    }
+
+    let { error: updateError } = await supabase
       .from('orders')
-      .update({ status: newStatus, updated_at: new Date().toISOString() })
+      .update(updatePayload)
       .eq('id', orderId);
+
+    if (
+      updateError &&
+      updateError.code === '42703' &&
+      updatePayload.delivered_at
+    ) {
+      delete updatePayload.delivered_at;
+      const retry = await supabase
+        .from('orders')
+        .update(updatePayload)
+        .eq('id', orderId);
+      updateError = retry.error;
+    }
 
     if (updateError) throw updateError;
 
@@ -141,20 +162,18 @@ export async function POST(request: Request) {
       }
     }
 
-    // Process reward coin accrual (2X for VIP) or clawback reversal
+    // Process reward coin clawback reversal on cancellation or return.
+    // Note: Reward coins are NOT awarded immediately on delivery — they are
+    // credited only after the 7-day return window completes with no return request.
     try {
-      const {
-        awardCoinsForDeliveredOrder,
-        clawbackCoinsForCancelledOrReturnedOrder,
-      } = await import('@/lib/orders/coins');
+      const { clawbackCoinsForCancelledOrReturnedOrder } =
+        await import('@/lib/orders/coins');
 
-      if (newStatus === 'delivered') {
-        await awardCoinsForDeliveredOrder(orderId);
-      } else if (newStatus === 'cancelled' || newStatus === 'returned') {
+      if (newStatus === 'cancelled' || newStatus === 'returned') {
         await clawbackCoinsForCancelledOrReturnedOrder(orderId, newStatus);
       }
     } catch (coinErr) {
-      console.error('Failed to process order coin rewards/clawback:', coinErr);
+      console.error('Failed to process order coin clawback:', coinErr);
     }
 
     return NextResponse.json({ success: true });
