@@ -45,8 +45,8 @@ describe('Cross-System Integration & Critical Journeys Regression Suite (Phase 6
 
     it('J-GUEST-02: PDP & Canonical SEO Organization Metadata', () => {
       const address = getCanonicalBusinessAddress();
-      expect(address.city).toBe('Mumbai');
-      expect(address.state).toBe('Maharashtra');
+      expect(address.city).toContain('North 24 PGS');
+      expect(address.state).toBe('West Bengal');
       expect(address.country).toBe('India');
 
       const schema = getOrganizationSchemaJsonLd();

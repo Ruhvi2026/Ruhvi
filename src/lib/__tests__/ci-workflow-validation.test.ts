@@ -14,9 +14,9 @@ describe('CI Quality Gate Workflow Validation (Phase 61)', () => {
 
     const ciContent = fs.readFileSync(ciWorkflowPath, 'utf-8');
 
-    // Triggered on PRs and push to main
-    expect(ciContent).toMatch(/pull_request:\s*branches:\s*\[main\]/);
-    expect(ciContent).toMatch(/push:\s*branches:\s*\[main\]/);
+    // Triggered on PRs and push to main (and optionally hardening branches)
+    expect(ciContent).toMatch(/pull_request:\s*branches:\s*\[main[^\]]*\]/);
+    expect(ciContent).toMatch(/push:\s*branches:\s*\[main[^\]]*\]/);
 
     // Concurrency group to avoid wasted runner capacity
     expect(ciContent).toContain('cancel-in-progress: true');

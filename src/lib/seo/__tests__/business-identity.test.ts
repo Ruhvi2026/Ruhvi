@@ -69,11 +69,11 @@ describe('Canonical Business Identity & SEO Metadata (Phase 55)', () => {
       delete process.env.NEXT_PUBLIC_STORE_ADDRESS;
       const address = getCanonicalBusinessAddress();
 
-      expect(address.city).toBe('Mumbai');
-      expect(address.state).toBe('Maharashtra');
+      expect(address.city).toBe('North 24 PGS');
+      expect(address.state).toBe('West Bengal');
       expect(address.country).toBe('India');
       expect(address.formatted).toBe(
-        'Ruhvi Jewels, Mumbai, Maharashtra, India'
+        '18, Thakur Nitya Gopal Road, Panihati, Sodepur, North 24 PGS - 700114, West Bengal, India'
       );
       expect(address.isCustomConfigured).toBe(false);
 
@@ -132,8 +132,8 @@ describe('Canonical Business Identity & SEO Metadata (Phase 55)', () => {
       const address = schema.address;
 
       expect(address['@type']).toBe('PostalAddress');
-      expect(address.addressLocality).toBe('Mumbai');
-      expect(address.addressRegion).toBe('Maharashtra');
+      expect(address.addressLocality).toContain('North 24 PGS');
+      expect(address.addressRegion).toBe('West Bengal');
       expect(address.addressCountry).toBe('India');
       expect(address.streetAddress).toBeDefined();
     });
