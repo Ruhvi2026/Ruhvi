@@ -327,9 +327,9 @@ export default function InvoicePage({
             </p>
             <p>
               <span className="font-semibold text-stone-700">
-                Insured Shipping:
+                Shipping Method:
               </span>{' '}
-              Blue Dart Express
+              Standard Express Shipping
             </p>
             <p>
               <span className="font-semibold text-stone-700">Material:</span>{' '}

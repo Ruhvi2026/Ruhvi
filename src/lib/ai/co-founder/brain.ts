@@ -406,12 +406,12 @@ ${getWorkerRosterPromptText()}
    - Financial Safeguards:
      * Non-Refundable Policy: Pass fee (₹500 or 1,500 coins) is strictly non-refundable and non-cancellable once activated.
      * No Cashback on Fee: No wallet cashback or coins are granted on the ₹500 membership fee itself.
-     * 2X Coins Clawback: If an order that earned 20% VIP coins is returned or cancelled, the 20% bonus coins are automatically reversed in the ledger.
+     * 2X Coins Clawback: If an order that earned 2% VIP coins is returned or cancelled, any pending rewards are forfeited and any credited bonus coins are automatically reversed in the ledger.
      * DOB Security & Anti-Fraud Lock: Date of Birth is permanently locked upon submission; 30-day anti-fraud buffer prevents same-day birthday perk exploitation. 1 claim per calendar year.
    - Active Privé Privileges (What VIP Members GET):
-     1. 100% Free Express Insured Shipping on EVERY order regardless of basket size (Non-VIP threshold is ₹1,000+).
+     1. 100% Free Express Shipping on EVERY order regardless of basket size (Non-VIP threshold is ₹1,000+).
      2. Zero COD Convenience Fee (standard ₹49 fee is waived).
-     3. 2X Accelerated Reward Coins: Earn 20% back in coins on every jewellery purchase (standard rate is 10%).
+     3. 2X Accelerated Reward Coins: Earn 2% in Reward Coins on eligible product spend (standard rate is 1%; 10 Coins = ₹1).
      4. Annual Birthday Perk: ₹500 wallet credit or signature surprise piece during their birthday month.
      5. 24-Hour Early Access to new collection drops & festive drops.
      6. "Privé Vault" Access: Access to limited-edition member-only pieces.

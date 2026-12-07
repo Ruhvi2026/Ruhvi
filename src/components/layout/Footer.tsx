@@ -12,6 +12,7 @@ import {
   Instagram,
   Facebook,
 } from 'lucide-react';
+import { getCanonicalBusinessAddress } from '@/lib/seo/business-identity';
 
 const SOCIAL_LINKS = [
   {
@@ -85,7 +86,7 @@ export function Footer() {
             <Truck className="h-8 w-8 flex-shrink-0 text-gold-400" />
             <div>
               <span className="block text-xs font-bold uppercase tracking-wider text-cream-50">
-                Insured Shipping
+                Express Shipping
               </span>
               <p className="text-[11px] text-[#deb567]">
                 Estimated 2–5 days delivery
@@ -184,6 +185,9 @@ export function Footer() {
                 __html: '<!--email_off-->support@ruhvi.in<!--/email_off-->',
               }}
             />
+          </p>
+          <p className="mt-2 max-w-xs text-[11px] leading-relaxed text-[#deb567]/75">
+            {getCanonicalBusinessAddress().formatted}
           </p>
 
           {/* Follow Us */}

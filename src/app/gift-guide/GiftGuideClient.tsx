@@ -162,10 +162,10 @@ export default function GiftGuidePage() {
             </div>
             <div className="px-6 py-4 md:py-0">
               <h4 className="mb-2 font-serif text-xl font-bold text-amber-200">
-                Insured Delivery
+                Express Delivery
               </h4>
               <p className="text-sm text-stone-400">
-                Free, fully insured express shipping across India.
+                Free express shipping on orders ₹1,000 and above across India.
               </p>
             </div>
           </div>

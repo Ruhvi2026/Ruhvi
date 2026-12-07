@@ -35,7 +35,7 @@ export async function generateMetadata({
   }
 
   const title = `Buy Fine ${category.name} Online — Premium Gold Plated Jewellery`;
-  const description = `Explore handcrafted ${category.name.toLowerCase()} at Ruhvi. Premium 22K gold-plated finish, anti-tarnish coating, 6-month color guarantee, and free insured shipping in India.`;
+  const description = `Explore handcrafted ${category.name.toLowerCase()} at Ruhvi. Premium 22K gold-plated finish, anti-tarnish coating, 6-month color guarantee, and fast delivery in India.`;
 
   return {
     title,
@@ -178,8 +178,7 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
               is backed by our 6-month color guarantee. Every piece is finished
               with ethically sourced, VVS certified diamonds and gemstones.
               Enjoy the peace of mind that comes with our 6-month color
-              guarantee, transparent pricing, and complimentary insured shipping
-              across India.
+              guarantee, transparent pricing, and fast shipping across India.
             </p>
           </div>
         </div>

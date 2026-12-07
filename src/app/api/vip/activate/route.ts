@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { getServerUser } from '@/lib/auth/server';
 import { getServiceClient } from '@/lib/supabase/service';
 import { logAuditEvent } from '@/lib/audit';
+import { getSiteUrl } from '@/lib/utils/url';
+import { getPhonePeConfig } from '@/lib/wallet/topup';
 
 const VIP_COIN_COST = 1500;
 const VIP_PRICE_INR = 500;
@@ -264,55 +267,110 @@ export async function POST(req: NextRequest) {
     }
 
     if (payment_type === 'gateway') {
-      // Direct payment confirmation from payment gateway (PhonePe / Paytm)
-      // Validated transaction ID or status token
-      const txId = transaction_id || `TXN-VIP-${Date.now()}`;
+      // Initiate verified gateway payment (PhonePe) — never activate VIP before payment confirmation.
+      const merchantTransactionId = `VIP_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      const siteUrl = getSiteUrl();
+      const { saltKey, saltIndex, merchantId, env, baseUrl } =
+        getPhonePeConfig();
 
-      // Update public.users VIP fields
-      const { error: updateErr } = await supabase
-        .from('users')
-        .update({
-          is_vip: true,
-          vip_joined_at: now.toISOString(),
-          vip_expires_at: newExpiresAt.toISOString(),
-          vip_source: 'gateway',
-        })
-        .eq('id', customerId);
+      if (!saltKey && process.env.PHONEPE_SIMULATED === 'false') {
+        return NextResponse.json(
+          { error: 'Payment gateway is not configured.' },
+          { status: 503 }
+        );
+      }
 
-      if (updateErr) {
+      const { error: insertErr } = await supabase.from('vip_purchases').insert({
+        user_id: customerId,
+        merchant_transaction_id: merchantTransactionId,
+        amount: VIP_PRICE_INR,
+        status: 'pending',
+      });
+
+      if (insertErr) {
         console.error(
-          '[VIP Activation] Failed to update user VIP status:',
-          updateErr
+          '[VIP Activation] Failed to create pending purchase:',
+          insertErr
         );
         return NextResponse.json(
-          { error: 'Failed to activate VIP status. Please contact support.' },
+          { error: 'Failed to initiate VIP payment. Please try again.' },
           { status: 500 }
         );
       }
 
-      // Audit log entry
-      await logAuditEvent({
-        portal: 'storefront',
-        action: 'VIP_MEMBERSHIP_ACTIVATED_GATEWAY',
-        entityType: 'vip_membership',
-        entityId: customerId,
-        changes: {
-          amount_paid: VIP_PRICE_INR,
-          transaction_id: txId,
-          source: 'gateway',
-          expires_at: newExpiresAt.toISOString(),
+      if (!saltKey) {
+        return NextResponse.json({
+          success: true,
+          pending: true,
+          isSimulated: true,
+          merchantTransactionId,
+          redirectUrl: `${siteUrl}/api/vip/verify?merchantTransactionId=${merchantTransactionId}`,
+        });
+      }
+
+      if (!merchantId || !env) {
+        return NextResponse.json(
+          {
+            error:
+              'PHONEPE_MERCHANT_ID and PHONEPE_ENV must be configured when PHONEPE_SALT_KEY is set.',
+          },
+          { status: 500 }
+        );
+      }
+
+      const payload = {
+        merchantId,
+        merchantTransactionId,
+        merchantUserId: customerId,
+        amount: VIP_PRICE_INR * 100,
+        redirectUrl: `${siteUrl}/api/vip/verify?merchantTransactionId=${merchantTransactionId}`,
+        redirectMode: 'REDIRECT',
+        callbackUrl: `${siteUrl}/api/webhooks/phonepe-vip`,
+        mobileNumber: userProfile.phone || '9999999999',
+        paymentInstrument: { type: 'PAY_PAGE' },
+      };
+
+      const base64Payload = Buffer.from(JSON.stringify(payload)).toString(
+        'base64'
+      );
+      const apiEndpoint = '/pg/v1/pay';
+      const sha256 = crypto
+        .createHash('sha256')
+        .update(base64Payload + apiEndpoint + saltKey)
+        .digest('hex');
+      const xVerifyHeader = `${sha256}###${saltIndex}`;
+
+      const ppRes = await fetch(`${baseUrl}${apiEndpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-VERIFY': xVerifyHeader,
         },
+        body: JSON.stringify({ request: base64Payload }),
       });
 
-      return NextResponse.json({
-        success: true,
-        message:
-          'Congratulations! Your Ruhvi Privé 1-Year VIP Membership is now active.',
-        vip_joined_at: now.toISOString(),
-        vip_expires_at: newExpiresAt.toISOString(),
-        days_remaining: VIP_VALIDITY_DAYS,
-        source: 'gateway',
-      });
+      const ppData = await ppRes.json();
+      if (
+        ppData.success &&
+        ppData.data?.instrumentResponse?.redirectInfo?.url
+      ) {
+        return NextResponse.json({
+          success: true,
+          pending: true,
+          merchantTransactionId,
+          redirectUrl: ppData.data.instrumentResponse.redirectInfo.url,
+        });
+      }
+
+      await supabase
+        .from('vip_purchases')
+        .update({ status: 'failed', updated_at: new Date().toISOString() })
+        .eq('merchant_transaction_id', merchantTransactionId);
+
+      return NextResponse.json(
+        { error: 'Failed to initialize PhonePe payment for Privé VIP.' },
+        { status: 502 }
+      );
     }
 
     return NextResponse.json(

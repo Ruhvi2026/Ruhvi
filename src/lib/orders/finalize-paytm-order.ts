@@ -17,6 +17,7 @@ export interface FinalizePaytmDetails {
   paytmTransactionId?: string;
   paytmPaymentState?: string;
   bankTxnId?: string;
+  txnAmount?: number;
   rawResponse?: any;
 }
 
@@ -64,6 +65,37 @@ export async function finalizePaytmOrder(
   ).toUpperCase();
 
   if (paymentState === 'TXN_SUCCESS' || paymentState === 'COMPLETED') {
+    const expectedAmount = Number(
+      order.prepaid_amount && Number(order.prepaid_amount) > 0
+        ? order.prepaid_amount
+        : order.total
+    );
+    const paidAmount =
+      typeof details.txnAmount === 'number'
+        ? details.txnAmount
+        : details.rawResponse?.TXNAMOUNT
+          ? Number(details.rawResponse.TXNAMOUNT)
+          : undefined;
+    if (
+      typeof paidAmount === 'number' &&
+      !Number.isNaN(paidAmount) &&
+      paidAmount > 0 &&
+      Math.abs(paidAmount - expectedAmount) > 1
+    ) {
+      console.error(
+        `[Paytm] Amount mismatch for ${orderIdentifier}: expected ₹${expectedAmount}, got ₹${paidAmount}`
+      );
+      await supabase
+        .from('orders')
+        .update({
+          payment_status: 'failed',
+          phonepe_payment_state: 'AMOUNT_MISMATCH',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', order.id);
+      return { status: 'failed', error: 'Payment amount mismatch' };
+    }
+
     const update: Record<string, any> = {
       status: 'confirmed',
       payment_status: 'paid',

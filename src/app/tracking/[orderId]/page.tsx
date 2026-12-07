@@ -215,7 +215,7 @@ export default function OrderTrackingPage({
           <div className="text-sm font-bold capitalize text-amber-950">
             {order.status.replace(/_/g, ' ')}
           </div>
-          <div className="text-stone-500">100% Insured Transit</div>
+          <div className="text-stone-500">Tracked Transit Across India</div>
         </div>
         <div className="space-y-1">
           <span className="text-[10px] font-semibold uppercase text-stone-400">

@@ -90,7 +90,7 @@ export default function ProductSchema({ product }: ProductSchemaProps) {
         name: 'How long does shipping and delivery take?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Our standard estimated delivery time is 2 to 5 business days across India. All shipments are insured and dispatched quickly.',
+          text: 'Our standard estimated delivery time is 2 to 5 business days across India. All shipments are dispatched quickly with tracking.',
         },
       },
       {

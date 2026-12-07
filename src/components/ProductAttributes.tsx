@@ -17,7 +17,7 @@ const SPECIFICATIONS = [
   },
   {
     label: 'Delivery & Shipping',
-    value: 'All-India insured express delivery (2 to 5 business days)',
+    value: 'All-India express delivery (2 to 5 business days)',
   },
 ];
 
@@ -25,7 +25,7 @@ const FAQS = [
   {
     question: 'How long does delivery take?',
     answer:
-      'Standard estimated delivery takes 2 to 5 business days across India. All shipments are fully insured and dispatched with real-time tracking.',
+      'Standard estimated delivery takes 2 to 5 business days across India. All shipments are dispatched with real-time tracking.',
   },
   {
     question: 'Is RUHVI gold plated jewellery anti-tarnish?',

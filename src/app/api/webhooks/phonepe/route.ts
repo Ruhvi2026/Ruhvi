@@ -87,6 +87,8 @@ export async function POST(req: Request) {
     const result = await OrderService.finalizePhonePe(merchantTransactionId, {
       phonepeTransactionId: transactionId,
       phonepePaymentState: state,
+      amountPaise:
+        typeof decoded.amount === 'number' ? decoded.amount : undefined,
     });
 
     console.log(`[PhonePe Webhook] Finalize result: ${result.status}`);

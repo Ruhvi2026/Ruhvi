@@ -285,7 +285,7 @@ export function ProductDetailPageClient({
 
               <p className="mt-1 text-xs text-slate-500">
                 Price inclusive of all taxes (GST {product.gst_rate ?? 3}%
-                included) & complimentary insured delivery.
+                included) & complimentary delivery on eligible orders.
               </p>
             </div>
 
@@ -524,7 +524,7 @@ export function ProductDetailPageClient({
               </div>
               <div className="rounded-lg border border-gold-200/70 bg-cream-50 p-3 shadow-sm">
                 <Truck className="mx-auto mb-1 h-5 w-5 text-gold-600" />
-                <span>Insured Shipping • 2-5 Days</span>
+                <span>Express Shipping • 2-5 Days</span>
               </div>
               <div className="rounded-lg border border-gold-200/70 bg-cream-50 p-3 shadow-sm">
                 <RotateCcw className="mx-auto mb-1 h-5 w-5 text-gold-600" />

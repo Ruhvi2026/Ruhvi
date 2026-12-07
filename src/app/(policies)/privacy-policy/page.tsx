@@ -1,5 +1,6 @@
 import { Metadata } from 'next';
 import React from 'react';
+import { getCanonicalBusinessAddress } from '@/lib/seo/business-identity';
 
 export const metadata: Metadata = {
   title: 'Privacy Policy | Ruhvi',
@@ -241,6 +242,7 @@ export default function PrivacyPolicyPage() {
           </p>
           <p className="mt-2 font-semibold">Ruhvi Support</p>
           <p>Email: support@ruhvi.in</p>
+          <p>Address: {getCanonicalBusinessAddress().formatted}</p>
         </section>
 
         <section className="space-y-3 border-t border-gold-200/50 pt-4">

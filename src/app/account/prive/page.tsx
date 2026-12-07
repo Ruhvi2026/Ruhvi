@@ -149,6 +149,11 @@ export default function RuhviPriveHubPage() {
         throw new Error(data.error || 'Failed to activate VIP membership.');
       }
 
+      if (data.redirectUrl) {
+        window.location.href = data.redirectUrl;
+        return;
+      }
+
       toast.success(
         isVip
           ? '👑 Ruhvi Privé membership renewed successfully for 1 Year!'
@@ -170,7 +175,7 @@ export default function RuhviPriveHubPage() {
   const faqs = [
     {
       q: 'What is Ruhvi Privé?',
-      a: 'Ruhvi Privé is our premium annual membership program designed for jewellery enthusiasts. Privé members enjoy unconditional ₹0 express delivery on any order size, zero Cash-on-Delivery processing fees, 2X reward coins (20% cashback value), an annual ₹500 birthday shopping gift, and 24-hour early access to limited collections.',
+      a: 'Ruhvi Privé is our premium annual membership program designed for jewellery enthusiasts. Privé members enjoy unconditional ₹0 express delivery on any order size, zero Cash-on-Delivery processing fees, 2X reward coins (2% in Reward Coins on eligible product spend), an annual ₹500 birthday shopping gift, and 24-hour early access to limited collections.',
     },
     {
       q: 'How does the ₹0 Free Express Delivery work?',
@@ -227,7 +232,7 @@ export default function RuhviPriveHubPage() {
             </h1>
             <p className="text-sm leading-relaxed text-amber-100/80 sm:text-base md:text-lg">
               Experience handcrafted fine jewellery with bespoke privileges.
-              Enjoy unconditional ₹0 express delivery, 20% cashback rewards (2X
+              Enjoy unconditional ₹0 express delivery, 2% Reward Coins (2X
               coins), an annual ₹500 birthday shopping gift, and secret access
               to limited vault releases.
             </p>
@@ -359,7 +364,7 @@ export default function RuhviPriveHubPage() {
 
                   <p className="text-xs leading-relaxed text-stone-500">
                     Your membership is active and grants unrestricted ₹0 express
-                    shipping, 20% coins cashback, and secret drops.
+                    shipping, 2% Reward Coins (2X), and secret drops.
                   </p>
                 </div>
 
@@ -828,7 +833,7 @@ export default function RuhviPriveHubPage() {
               </h3>
               <p className="mt-2 text-xs leading-relaxed text-stone-600">
                 Whether you order a delicate ₹250 ring or a signature necklace,
-                enjoy zero delivery fees with insured transit.
+                enjoy zero delivery fees on every order.
               </p>
             </div>
 

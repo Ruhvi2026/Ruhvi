@@ -162,18 +162,24 @@ export async function POST(request: Request) {
       }
     }
 
-    // Process reward coin clawback reversal on cancellation or return.
+    // Process reward coin clawback reversal & spent coin refund on cancellation/return.
     // Note: Reward coins are NOT awarded immediately on delivery — they are
     // credited only after the 7-day return window completes with no return request.
     try {
-      const { clawbackCoinsForCancelledOrReturnedOrder } =
-        await import('@/lib/orders/coins');
+      const {
+        clawbackCoinsForCancelledOrReturnedOrder,
+        refundRedeemedCoinsForCancelledOrReturnedOrder,
+      } = await import('@/lib/orders/coins');
 
       if (newStatus === 'cancelled' || newStatus === 'returned') {
         await clawbackCoinsForCancelledOrReturnedOrder(orderId, newStatus);
+        await refundRedeemedCoinsForCancelledOrReturnedOrder(
+          orderId,
+          newStatus
+        );
       }
     } catch (coinErr) {
-      console.error('Failed to process order coin clawback:', coinErr);
+      console.error('Failed to process order coin clawback/refund:', coinErr);
     }
 
     return NextResponse.json({ success: true });

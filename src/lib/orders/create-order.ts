@@ -45,6 +45,7 @@ export interface OrderPayload {
   isPartialCod?: boolean;
   prepaidAmount?: number;
   include_vip_membership?: boolean;
+  idempotencyKey?: string;
 }
 
 export interface CreateOrderOptions {
@@ -77,6 +78,7 @@ export async function createOrder(
     phonepe_merchant_transaction_id,
     phonepe_transaction_id,
     phonepe_payment_state,
+    idempotencyKey,
   } = payload;
 
   if (!items || items.length === 0) {
@@ -215,9 +217,33 @@ export async function createOrder(
 
   const adminSupabase = getServiceClient();
 
+  // Server-side idempotency guard: prevent duplicate orders on retries
+  if (idempotencyKey && user?.id) {
+    try {
+      const { data: existingOrder, error: idempErr } = await adminSupabase
+        .from('orders')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+
+      if (!idempErr && existingOrder) {
+        return {
+          orderId: existingOrder.id,
+          orderNumber: existingOrder.order_number,
+          gstAmount: Number(existingOrder.gst_amount) || 0,
+          user,
+          newOrder: existingOrder,
+        };
+      }
+    } catch {
+      // Column idempotency_key may not exist before migration 0136
+    }
+  }
+
   const { data: dbProducts, error: dbProdError } = await adminSupabase
     .from('products')
-    .select('id, name, sku, price, status')
+    .select('id, name, sku, price, status, stock_quantity')
     .in('id', productIds);
 
   if (dbProdError || !dbProducts || dbProducts.length === 0) {
@@ -252,6 +278,16 @@ export async function createOrder(
     const qty = Number(item.quantity);
     if (!qty || qty <= 0 || !Number.isInteger(qty)) {
       throw new OrderError(`Invalid quantity for product ${dbProd.name}`, 400);
+    }
+    if (
+      dbProd.stock_quantity !== null &&
+      dbProd.stock_quantity !== undefined &&
+      Number(dbProd.stock_quantity) < qty
+    ) {
+      throw new OrderError(
+        `Product "${dbProd.name}" has insufficient stock (${dbProd.stock_quantity} available).`,
+        400
+      );
     }
     const realPrice = Number(dbProd.price);
     verifiedSubtotal += realPrice * qty;
@@ -310,6 +346,17 @@ export async function createOrder(
     }
 
     verifiedCouponDiscount = couponValidation.discount;
+
+    // Enforce non-stackable rule (e.g. Birthday Vouchers or flagged coupons)
+    const isCouponNonStackable =
+      Boolean((couponRow as any).is_non_stackable) ||
+      normalizedCouponCode.startsWith('PRIVE-BDAY-');
+    if (isCouponNonStackable && Number(coins_redeemed || 0) > 0) {
+      throw new OrderError(
+        'This voucher cannot be combined with Reward Coins.',
+        400
+      );
+    }
   } else if (Number(coupon_discount || 0) > 0) {
     throw new OrderError(
       'Coupon code is required when applying a coupon discount.',
@@ -454,6 +501,7 @@ export async function createOrder(
     phonepe_payment_state: phonepe_payment_state || null,
     is_vip: Boolean(isServerVip || pricing.vipMembershipFee > 0),
     vip_membership_purchased: pricing.vipMembershipFee > 0,
+    idempotency_key: idempotencyKey || null,
   };
 
   let { data: insertedOrder, error: orderError } = await supabase
@@ -463,9 +511,10 @@ export async function createOrder(
     .single();
 
   if (orderError && orderError.code === '42703') {
-    // If columns is_vip / vip_membership_purchased do not exist yet on orders table, fallback cleanly
+    // If columns is_vip / vip_membership_purchased / idempotency_key do not exist yet on orders table, fallback cleanly
     delete orderPayloadToInsert.is_vip;
     delete orderPayloadToInsert.vip_membership_purchased;
+    delete orderPayloadToInsert.idempotency_key;
     const retry = await supabase
       .from('orders')
       .insert(orderPayloadToInsert)
@@ -473,6 +522,24 @@ export async function createOrder(
       .single();
     insertedOrder = retry.data;
     orderError = retry.error;
+  }
+
+  if (orderError && orderError.code === '23505' && idempotencyKey && user?.id) {
+    const { data: existingDup } = await adminSupabase
+      .from('orders')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('idempotency_key', idempotencyKey)
+      .maybeSingle();
+    if (existingDup) {
+      return {
+        orderId: existingDup.id,
+        orderNumber: existingDup.order_number,
+        gstAmount: Number(existingDup.gst_amount) || 0,
+        user,
+        newOrder: existingDup,
+      };
+    }
   }
 
   if (orderError || !insertedOrder) {
@@ -549,6 +616,39 @@ export async function createOrder(
 
   if (itemsError) {
     console.error('Failed to save order items:', itemsError);
+  }
+
+  // Atomically increment coupon usage count if a coupon was applied
+  if (
+    normalizedCouponCode &&
+    typeof (adminSupabase as any).rpc === 'function'
+  ) {
+    try {
+      const { data: incremented, error: incErr } = await (
+        adminSupabase as any
+      ).rpc('increment_coupon_usage', { p_code: normalizedCouponCode });
+      if (!incErr && incremented === false) {
+        console.warn(
+          `[CreateOrder] Coupon ${normalizedCouponCode} exceeded usage_limit_total during concurrent checkout`
+        );
+      }
+    } catch {
+      // Non-fatal if migration 0136 is not yet applied
+    }
+  }
+
+  // Atomically decrement product stock when RPC is deployed
+  if (typeof (adminSupabase as any).rpc === 'function') {
+    for (const item of orderItemsToInsert) {
+      try {
+        await (adminSupabase as any).rpc('decrement_product_stock', {
+          p_product_id: item.product_id,
+          p_quantity: item.quantity,
+        });
+      } catch {
+        // Non-fatal if migration 0136 is not yet applied
+      }
+    }
   }
 
   // Activate Ruhvi Privé VIP membership ONLY when payment is verified/paid

@@ -205,10 +205,14 @@ export async function GET(req: Request) {
       const status = await checkPhonePeStatus(merchantTransactionId);
 
       if (PAYED_STATES.includes(status.state)) {
-        await OrderService.finalizePhonePe(merchantTransactionId, {
+        const res = await OrderService.finalizePhonePe(merchantTransactionId, {
           phonepeTransactionId: status.transactionId,
           phonepePaymentState: status.state,
+          amountPaise: status.amount,
         });
+        if (res.status === 'failed') {
+          return renderRedirectPage(`${siteUrl}/checkout?payment=failed`);
+        }
         return successPage(order.id);
       }
 

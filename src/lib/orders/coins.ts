@@ -100,6 +100,59 @@ export async function redeemCoinsForOrder(
   }
 
   const supabase = getServiceClient();
+  const description = orderNumber
+    ? `Redeemed for Order #${orderNumber}`
+    : `Redeemed for Order ${orderId}`;
+
+  // Prefer atomic DB RPC with row-level FOR UPDATE lock when available
+  if (typeof (supabase as any).rpc === 'function') {
+    const { data: rpcDebited, error: rpcErr } = await (supabase as any).rpc(
+      'redeem_reward_coins_atomic',
+      {
+        p_user_id: userId,
+        p_order_id: orderId,
+        p_amount: coinsToDebit,
+        p_description: description,
+      }
+    );
+
+    if (!rpcErr) {
+      if (!rpcDebited) {
+        return { debited: false, coinsDebited: 0 };
+      }
+      await logAuditEvent({
+        portal: 'storefront',
+        action: 'REWARD_COINS_REDEEMED',
+        entityType: 'reward_coin',
+        entityId: userId,
+        changes: {
+          orderId,
+          orderNumber: orderNumber || null,
+          coinsDebited: coinsToDebit,
+          rupeeDiscount: safeRupee,
+        },
+      });
+      return { debited: true, coinsDebited: coinsToDebit };
+    }
+
+    if (rpcErr.message && rpcErr.message.includes('INSUFFICIENT_COINS')) {
+      throw new CoinRedemptionError(
+        `Insufficient Reward Coins balance to redeem ${coinsToDebit} coins.`,
+        400
+      );
+    }
+    // If function is not deployed yet (42883 / PGRST202), fall back safely
+    if (
+      rpcErr.code !== '42883' &&
+      rpcErr.code !== 'PGRST202' &&
+      !String(rpcErr.message || '').includes('redeem_reward_coins_atomic')
+    ) {
+      throw new CoinRedemptionError(
+        `Failed to debit Reward Coins: ${rpcErr.message}`,
+        500
+      );
+    }
+  }
 
   // 1. Idempotency pre-check
   const { data: existing } = await supabase
@@ -140,9 +193,7 @@ export async function redeemCoinsForOrder(
       order_id: orderId,
       amount: coinsToDebit,
       type: 'redeemed',
-      description: orderNumber
-        ? `Redeemed for Order #${orderNumber}`
-        : `Redeemed for Order ${orderId}`,
+      description,
     });
 
   if (insertErr) {
@@ -412,13 +463,117 @@ export async function clawbackCoinsForCancelledOrReturnedOrder(
 }
 
 /**
+ * Refund previously redeemed (spent) Reward Coins back to the customer when an
+ * order is cancelled or returned. Strictly separates spent-coin refunds from
+ * earned-coin clawbacks and only refunds coins that were actually debited.
+ */
+export async function refundRedeemedCoinsForCancelledOrReturnedOrder(
+  orderId: string,
+  reason: 'cancelled' | 'returned' | 'rto_received'
+): Promise<{ refunded: boolean; coins: number }> {
+  try {
+    const supabase = getServiceClient();
+
+    const { data: order, error: orderErr } = await supabase
+      .from('orders')
+      .select('id, user_id, order_number')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (orderErr || !order || !order.user_id) {
+      return { refunded: false, coins: 0 };
+    }
+
+    // Only refund coins that were actually debited for this order
+    const { data: debits } = await supabase
+      .from('reward_coin_ledger')
+      .select('id, amount')
+      .eq('order_id', order.id)
+      .eq('type', 'redeemed');
+
+    if (!debits || debits.length === 0) {
+      return { refunded: false, coins: 0 };
+    }
+
+    const totalCoinsToRefund =
+      Math.round(
+        debits.reduce((sum, d) => sum + Number(d.amount || 0), 0) * 100
+      ) / 100;
+
+    if (totalCoinsToRefund <= 0) {
+      return { refunded: false, coins: 0 };
+    }
+
+    // Idempotency check
+    const { data: existingRefund } = await supabase
+      .from('reward_coin_ledger')
+      .select('id')
+      .eq('order_id', order.id)
+      .eq('type', 'earned')
+      .ilike(
+        'description',
+        `%Spent Coins Refund for Order #${order.order_number}%`
+      )
+      .maybeSingle();
+
+    if (existingRefund) {
+      return { refunded: false, coins: 0 };
+    }
+
+    const expiryDate = new Date();
+    expiryDate.setDate(expiryDate.getDate() + 100);
+
+    const { error: refundErr } = await supabase
+      .from('reward_coin_ledger')
+      .insert({
+        user_id: order.user_id,
+        order_id: order.id,
+        amount: totalCoinsToRefund,
+        type: 'earned',
+        expiry_date: expiryDate.toISOString(),
+        description: `Spent Coins Refund for Order #${order.order_number} (${reason})`,
+      });
+
+    if (refundErr) {
+      console.error(
+        `[Coins] Failed to refund redeemed coins for order ${order.order_number}:`,
+        refundErr
+      );
+      return { refunded: false, coins: 0 };
+    }
+
+    await logAuditEvent({
+      portal: 'storefront',
+      action: 'REWARD_COINS_SPENT_REFUND',
+      entityType: 'reward_coin',
+      entityId: order.user_id,
+      changes: {
+        orderId: order.id,
+        orderNumber: order.order_number,
+        coinsRefunded: totalCoinsToRefund,
+        reason,
+      },
+    });
+
+    return { refunded: true, coins: totalCoinsToRefund };
+  } catch (err) {
+    console.error(
+      `[Coins] Unexpected error refunding spent coins for order ${orderId}:`,
+      err
+    );
+    return { refunded: false, coins: 0 };
+  }
+}
+
+/**
  * Scheduled job helper: finds delivered orders whose 7-day return window has
  * elapsed, verifies there is no active/approved/completed return request, and
- * credits Reward Coins idempotently.
+ * credits both order Reward Coins and pending referral 500-coin rewards idempotently.
  */
 export async function processEligiblePostDeliveryRewards(): Promise<{
   checked: number;
   awarded: number;
+  referralsAwarded: number;
   heldForReturn: number;
 }> {
   const supabase = getServiceClient();
@@ -428,17 +583,18 @@ export async function processEligiblePostDeliveryRewards(): Promise<{
 
   const { data: orders, error } = await supabase
     .from('orders')
-    .select('id')
+    .select('id, user_id, order_number')
     .eq('status', 'delivered')
     .not('delivered_at', 'is', null)
     .lte('delivered_at', sevenDaysAgo)
     .limit(200);
 
   if (error || !orders || orders.length === 0) {
-    return { checked: 0, awarded: 0, heldForReturn: 0 };
+    return { checked: 0, awarded: 0, referralsAwarded: 0, heldForReturn: 0 };
   }
 
   let awarded = 0;
+  let referralsAwarded = 0;
   let heldForReturn = 0;
 
   for (const ord of orders) {
@@ -459,7 +615,66 @@ export async function processEligiblePostDeliveryRewards(): Promise<{
     if (res.awarded) {
       awarded++;
     }
+
+    // Settle any pending referral for the referred buyer after the 7-day window
+    if (ord.user_id) {
+      try {
+        const { data: pendingReferral } = await supabase
+          .from('referrals')
+          .select('id, referrer_user_id')
+          .eq('referred_user_id', ord.user_id)
+          .eq('status', 'pending')
+          .maybeSingle();
+
+        if (pendingReferral) {
+          const { data: existingRefCredit } = await supabase
+            .from('reward_coin_ledger')
+            .select('id')
+            .eq('user_id', pendingReferral.referrer_user_id)
+            .eq('order_id', ord.id)
+            .eq('type', 'earned')
+            .maybeSingle();
+
+          if (!existingRefCredit) {
+            const { data: updatedRef } = await supabase
+              .from('referrals')
+              .update({
+                status: 'completed',
+                coins_awarded: 500,
+                order_id: ord.id,
+              })
+              .eq('id', pendingReferral.id)
+              .eq('status', 'pending')
+              .select('id')
+              .maybeSingle();
+
+            if (updatedRef) {
+              const expiryDate = new Date();
+              expiryDate.setDate(expiryDate.getDate() + 100);
+              const { error: refCoinErr } = await supabase
+                .from('reward_coin_ledger')
+                .insert({
+                  user_id: pendingReferral.referrer_user_id,
+                  order_id: ord.id,
+                  amount: 500,
+                  type: 'earned',
+                  expiry_date: expiryDate.toISOString(),
+                  description: `Referral Reward Coins for Order #${ord.order_number || ord.id}`,
+                });
+              if (!refCoinErr) {
+                referralsAwarded++;
+              }
+            }
+          }
+        }
+      } catch (refErr) {
+        console.error(
+          `[Coins] Failed to settle referral reward for order ${ord.id}:`,
+          refErr
+        );
+      }
+    }
   }
 
-  return { checked: orders.length, awarded, heldForReturn };
+  return { checked: orders.length, awarded, referralsAwarded, heldForReturn };
 }

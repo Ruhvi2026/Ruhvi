@@ -101,7 +101,7 @@ export default function AbandonedCartsPage() {
       await supabase.from('notifications').insert({
         user_id: cart.userId,
         title: 'You left something sparkling in your cart! ✨',
-        message: `Your selected handcrafted jewellery is reserved for a limited time. Complete your order now to secure free insured shipping.`,
+        message: `Your selected handcrafted jewellery is reserved for a limited time. Complete your order now to unlock free shipping on orders ₹1,000 and above.`,
         type: 'cart_abandonment',
         link: '/cart',
         read: false,

@@ -104,9 +104,8 @@ export default function CartPage() {
                       </span>
                     </div>
                     <p className="text-xs text-amber-100/90">
-                      You qualify for{' '}
-                      <strong>FREE Insured Express Shipping</strong> on this
-                      order + <strong>2X Reward Coins (20% cashback)</strong>.
+                      You qualify for <strong>FREE Express Shipping</strong> on
+                      this order + <strong>2X Reward Coins (2%)</strong>.
                     </p>
                   </div>
                 </div>
@@ -119,8 +118,8 @@ export default function CartPage() {
                       <Sparkles className="h-4 w-4 text-amber-600" />
                       <span>
                         {isFreeShipping
-                          ? 'Congratulations! You qualify for FREE Insured Express Shipping.'
-                          : `Add ₹${remainingForFreeShipping.toLocaleString('en-IN')} more to unlock FREE Insured Shipping`}
+                          ? 'Congratulations! You qualify for FREE Express Shipping.'
+                          : `Add ₹${remainingForFreeShipping.toLocaleString('en-IN')} more to unlock FREE Shipping`}
                       </span>
                     </span>
                     <span>{Math.round(freeShippingProgress)}%</span>
@@ -298,7 +297,7 @@ export default function CartPage() {
                 </div>
 
                 <div className="flex justify-between text-stone-600">
-                  <span>Insured Shipping (Est. 2–5 Days)</span>
+                  <span>Shipping (Est. 2–5 Days)</span>
                   <span className="font-semibold text-stone-900">
                     {estimatedShipping === 0 ? (
                       <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">

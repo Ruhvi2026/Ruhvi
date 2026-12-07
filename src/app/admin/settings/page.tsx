@@ -149,7 +149,7 @@ function AdminSettingsPage() {
   // Banner Settings
   const [bannerEnabled, setBannerEnabled] = useState(true);
   const [bannerText, setBannerText] = useState(
-    'Complimentary Insured Shipping on all orders above ₹5000'
+    'Complimentary Shipping on all orders ₹1,000 and above'
   );
   const [bannerColor, setBannerColor] = useState(
     'bg-gradient-to-r from-fuchsia-600 to-purple-600'

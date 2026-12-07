@@ -21,7 +21,7 @@ const DEFAULT_META = {
   siteTitle: 'Ruhvi — Exquisite Fine Jewellery & Gold-Plated Luxury',
   titleTemplate: '%s | Ruhvi Fine Jewellery',
   metaDescription:
-    'Discover handcrafted premium gold-plated jewellery at Ruhvi. Anti-tarnish 22K gold plating with a 6-month color guarantee, and free insured shipping across India.',
+    'Discover handcrafted premium gold-plated jewellery at Ruhvi. Anti-tarnish 22K gold plating with a 6-month color guarantee, and free shipping on orders ₹1,000 and above across India.',
   ogImageUrl: '',
   robotsIndex: true,
   robotsFollow: true,

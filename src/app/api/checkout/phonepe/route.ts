@@ -27,6 +27,7 @@ export async function POST(req: Request) {
       isPartialCod,
       prepaidAmount,
       include_vip_membership,
+      idempotencyKey,
     } = body;
 
     if (!amount || amount <= 0) {
@@ -91,6 +92,7 @@ export async function POST(req: Request) {
             isPartialCod,
             prepaidAmount,
             include_vip_membership,
+            idempotencyKey,
             phonepe_merchant_transaction_id: merchantTransactionId,
           },
           { status: 'pending', paymentStatus: 'pending' }

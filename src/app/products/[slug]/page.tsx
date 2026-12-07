@@ -65,7 +65,7 @@ export async function generateMetadata({
   const mainImage = product.images?.[0]?.url || '';
   const description =
     product.description ||
-    `Buy ${product.name} at Ruhvi. Premium gold-plated & diamond-set fine jewellery with a 6-month color guarantee and free insured shipping.`;
+    `Buy ${product.name} at Ruhvi. Premium gold-plated & diamond-set fine jewellery with a 6-month color guarantee and fast shipping across India.`;
 
   return {
     title: `${product.name} — Buy Online`,

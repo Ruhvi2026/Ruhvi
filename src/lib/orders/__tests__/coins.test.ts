@@ -5,6 +5,7 @@ import {
   clawbackCoinsForCancelledOrReturnedOrder,
   CoinRedemptionError,
   redeemCoinsForOrder,
+  refundRedeemedCoinsForCancelledOrReturnedOrder,
 } from '../coins';
 
 jest.mock('@/lib/supabase/service', () => ({
@@ -477,6 +478,70 @@ describe('Coins Engine', () => {
           order_id: 'ord-1',
           amount: 156,
           type: 'redeemed',
+        })
+      );
+    });
+
+    it('refunds previously redeemed coins on order cancellation without mixing with earned clawback', async () => {
+      const orderSelect = {
+        eq: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({
+            data: { id: 'ord-ref', user_id: 'usr-1', order_number: 'RHV-REF1' },
+            error: null,
+          }),
+        }),
+      };
+
+      const debitsSelect = {
+        eq: jest.fn().mockReturnValue({
+          eq: jest.fn().mockResolvedValue({
+            data: [{ id: 'deb-1', amount: 156 }],
+            error: null,
+          }),
+        }),
+      };
+
+      const existingRefundSelect = {
+        eq: jest.fn().mockReturnThis(),
+        ilike: jest.fn().mockReturnValue({
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+      };
+
+      const ledgerInsert = jest.fn().mockResolvedValue({ error: null });
+
+      let callCount = 0;
+      mockSupabase.from.mockImplementation((table: string) => {
+        if (table === 'orders') {
+          return { select: jest.fn().mockReturnValue(orderSelect) };
+        }
+        if (table === 'reward_coin_ledger') {
+          callCount++;
+          if (callCount === 1) {
+            return { select: jest.fn().mockReturnValue(debitsSelect) };
+          }
+          if (callCount === 2) {
+            return { select: jest.fn().mockReturnValue(existingRefundSelect) };
+          }
+          return { insert: ledgerInsert };
+        }
+        return {};
+      });
+
+      const res = await refundRedeemedCoinsForCancelledOrReturnedOrder(
+        'ord-ref',
+        'cancelled'
+      );
+      expect(res).toEqual({ refunded: true, coins: 156 });
+      expect(ledgerInsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'usr-1',
+          order_id: 'ord-ref',
+          amount: 156,
+          type: 'earned',
+          description: expect.stringContaining(
+            'Spent Coins Refund for Order #RHV-REF1'
+          ),
         })
       );
     });

@@ -46,7 +46,7 @@ export const metadata: Metadata = {
     template: '%s | Ruhvi Jewels',
   },
   description:
-    'Discover handcrafted premium gold-plated jewellery at Ruhvi. Anti-tarnish 22K gold plating with a 6-month color guarantee, and free insured shipping across India (estimated 2–5 days delivery).',
+    'Discover handcrafted premium gold-plated jewellery at Ruhvi. Anti-tarnish 22K gold plating with a 6-month color guarantee, and free shipping on orders ₹1,000 and above across India (estimated 2–5 days delivery).',
   keywords: [
     'Fine Jewellery',
     'Gold Plated Jewellery',
@@ -64,7 +64,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Ruhvi — Exquisite Fine Jewellery & Gold-Plated Luxury',
     description:
-      'Discover handcrafted premium gold-plated jewellery at Ruhvi. Anti-tarnish 22K gold finish, 6-month color guarantee, and fast 2–5 days insured shipping across India.',
+      'Discover handcrafted premium gold-plated jewellery at Ruhvi. Anti-tarnish 22K gold finish, 6-month color guarantee, and fast 2–5 days delivery across India.',
     url: 'https://ruhvi.in',
     siteName: 'Ruhvi Fine Jewellery',
     images: [

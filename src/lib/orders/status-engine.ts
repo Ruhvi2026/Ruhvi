@@ -276,6 +276,30 @@ export async function transitionOrder(
     }
   }
 
+  if (
+    input.newStatus === 'cancelled' ||
+    input.newStatus === 'returned' ||
+    input.newStatus === 'rto_received'
+  ) {
+    try {
+      const {
+        clawbackCoinsForCancelledOrReturnedOrder,
+        refundRedeemedCoinsForCancelledOrReturnedOrder,
+      } = await import('@/lib/orders/coins');
+      const reason = input.newStatus === 'cancelled' ? 'cancelled' : 'returned';
+      await clawbackCoinsForCancelledOrReturnedOrder(order.id, reason);
+      await refundRedeemedCoinsForCancelledOrReturnedOrder(
+        order.id,
+        input.newStatus
+      );
+    } catch (coinErr) {
+      console.warn(
+        '[OrderStatusEngine] Coin clawback/refund warning:',
+        coinErr
+      );
+    }
+  }
+
   return { ok: true, status: input.newStatus };
 }
 

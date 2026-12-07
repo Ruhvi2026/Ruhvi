@@ -37,11 +37,11 @@ export const RUHVI_BUSINESS_KNOWLEDGE = {
     deliveryTime:
       '2-5 business days across India (Dispatched within 1-2 business days)',
     insurance:
-      'All shipments are 100% fully insured against transit loss or damage',
+      'Orders are dispatched with real-time AWB tracking updates via Email and WhatsApp.',
     tracking:
       'Live AWB tracking link sent via Email and WhatsApp immediately upon dispatch',
     freeShippingThreshold:
-      'Free standard shipping on orders above ₹1,000 (Orders below ₹1,000 have flat ₹49 shipping). 100% Free Express Insured Shipping on EVERY order for Ruhvi Privé VIP members.',
+      'Free standard shipping on orders ₹1,000 and above (Orders below ₹1,000 have flat ₹49 shipping). 100% Free Express Shipping on EVERY order for Ruhvi Privé VIP members.',
     codFee:
       'Standard COD orders have a ₹49 convenience charge. (Completely waived for Ruhvi Privé VIP members).',
     packaging:
@@ -129,9 +129,9 @@ export const RUHVI_BUSINESS_KNOWLEDGE = {
         'No wallet cashback or coin rewards are granted on the ₹500 membership fee itself.',
     },
     activeBenefits: [
-      '100% Free Express Insured Shipping on EVERY order regardless of basket size (Standard non-VIP threshold is ₹1,000+).',
+      '100% Free Express Shipping on EVERY order regardless of basket size (Standard non-VIP threshold is ₹1,000+).',
       'Zero Cash on Delivery (COD) Convenience Fee (standard ₹49 fee completely waived).',
-      '2X Accelerated Reward Coins: Earn 20% back in Reward Coins on every jewellery purchase (standard rate is 10%).',
+      '2X Accelerated Reward Coins: Earn 2% in Reward Coins on eligible physical jewellery spend (standard rate is 1%; 10 Coins = ₹1).',
       'Annual Birthday Perk: ₹500 Wallet Credit or signature surprise piece during their birthday month.',
       '24-Hour Early Access to new collection drops & festive drops.',
       'Exclusive Privé Vault Access: Early & private access to limited-edition member-only handcrafted pieces.',
@@ -147,7 +147,7 @@ export const RUHVI_BUSINESS_KNOWLEDGE = {
     ],
     safeguards: [
       'Date of Birth (DOB) Lock: DOB is locked upon submission; 30-day anti-fraud buffer before birthday month to prevent same-day exploit.',
-      '2X Coins Clawback: In case of order returns or cancellations, the 20% bonus coins earned from that order are automatically reversed in the ledger.',
+      '2X Coins Clawback: In case of order returns or cancellations, any pending rewards are forfeited and any previously credited bonus coins earned from that order are automatically reversed in the ledger.',
       '30-Day Expiry Notification: Automated renewal alerts 30 days prior to expiry via email and amber dashboard prompt.',
     ],
   },

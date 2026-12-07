@@ -108,7 +108,7 @@ export default function OrderSuccessPage({
         </div>
         <div className="inline-flex items-center space-x-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-amber-900">
           <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-          <span>Order Confirmed & Insured</span>
+          <span>Order Confirmed</span>
         </div>
         <h1 className="font-serif text-3xl font-bold text-stone-900 sm:text-4xl">
           Thank You For Your Order!
@@ -154,10 +154,10 @@ export default function OrderSuccessPage({
           <div className="space-y-1">
             <div className="flex items-center space-x-1 font-semibold text-stone-900">
               <ShieldCheck className="h-4 w-4 text-amber-800" />
-              <span>Tamper-Proof Insured Shipping</span>
+              <span>Tamper-Proof Packaging</span>
             </div>
             <div>
-              Shipped in a sealed security bag with 100% transit insurance.
+              Shipped in a sealed security bag with real-time order tracking.
             </div>
           </div>
         </div>

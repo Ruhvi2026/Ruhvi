@@ -57,7 +57,7 @@ export async function executeRefund(input: RefundInput): Promise<RefundResult> {
   const { data: order, error: orderError } = await supabase
     .from('orders')
     .select(
-      'id, user_id, order_number, payment_method, payment_status, status, total, prepaid_amount, cod_balance, wallet_used'
+      'id, user_id, order_number, payment_method, payment_status, status, total, prepaid_amount, cod_balance, wallet_used, vip_membership_purchased'
     )
     .eq('id', input.orderId)
     .maybeSingle();
@@ -128,6 +128,24 @@ export async function executeRefund(input: RefundInput): Promise<RefundResult> {
     update.refunded_at = new Date().toISOString();
   }
   await supabase.from('orders').update(update).eq('id', order.id);
+
+  // If an order that purchased VIP membership has its ₹500 membership fee refunded
+  // (i.e. refund amount exceeds physical-only total), revoke VIP access cleanly.
+  if (
+    (order as any).vip_membership_purchased &&
+    order.user_id &&
+    amount > Math.max(0, refundable - 500)
+  ) {
+    await supabase
+      .from('users')
+      .update({
+        is_vip: false,
+        vip_expires_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', order.user_id)
+      .eq('vip_source', 'checkout_upsell');
+  }
 
   // Audit trail
   await supabase.from('order_events').insert({

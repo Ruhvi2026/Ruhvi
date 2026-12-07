@@ -197,32 +197,23 @@ export default function OrderDetailsPage({
     setOrder(updatedOrder);
 
     if (user) {
-      const targetUserId = getAuthoritativeCustomerUuid(user, profile);
-      if (!targetUserId) {
-        setActionMessage(
-          'Unable to verify customer identity. Please refresh and try again.'
-        );
-        return;
-      }
-
       try {
-        const supabase = createClient();
-        const { error } = await supabase
-          .from('orders')
-          .update({
-            status: 'cancelled',
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', order.id)
-          .eq('user_id', targetUserId);
-
-        if (error) throw error;
+        const res = await fetch('/api/orders/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId: order.id }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to cancel order');
+        }
         setActionMessage('Order has been successfully cancelled.');
-      } catch (err) {
+      } catch (err: any) {
         console.error('Failed to cancel order:', err);
         setOrder(order);
         setActionMessage(
-          'Failed to cancel the order. Please contact support@ruhvi.in for assistance.'
+          err?.message ||
+            'Failed to cancel the order. Please contact support@ruhvi.in for assistance.'
         );
       }
       return;

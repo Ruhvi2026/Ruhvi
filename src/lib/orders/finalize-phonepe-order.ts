@@ -16,6 +16,7 @@ export interface FinalizePhonePeResult {
 export interface FinalizePhonePeDetails {
   phonepeTransactionId?: string;
   phonepePaymentState?: string;
+  amountPaise?: number;
 }
 
 export const PAYED_STATES = [
@@ -69,6 +70,32 @@ export async function finalizePhonePeOrder(
   ).toUpperCase();
 
   if (PAYED_STATES.includes(state)) {
+    // Verify paid amount matches expected payable amount (prepaid_amount or total)
+    const expectedAmount = Number(
+      order.prepaid_amount && Number(order.prepaid_amount) > 0
+        ? order.prepaid_amount
+        : order.total
+    );
+    const expectedPaise = Math.round(expectedAmount * 100);
+    if (
+      typeof details.amountPaise === 'number' &&
+      details.amountPaise > 0 &&
+      Math.abs(details.amountPaise - expectedPaise) > 100
+    ) {
+      console.error(
+        `[PhonePe] Amount mismatch for ${merchantTransactionId}: expected ${expectedPaise} paise, got ${details.amountPaise} paise`
+      );
+      await supabase
+        .from('orders')
+        .update({
+          payment_status: 'failed',
+          phonepe_payment_state: 'AMOUNT_MISMATCH',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', order.id);
+      return { status: 'failed', error: 'Payment amount mismatch' };
+    }
+
     const update: Record<string, any> = {
       status: 'confirmed',
       payment_status: 'paid',
