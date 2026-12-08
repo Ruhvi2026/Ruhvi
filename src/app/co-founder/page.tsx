@@ -1613,6 +1613,7 @@ export default function CoFounderPortalPage() {
               onToggleMute={voice.toggleMute}
               onDisconnect={voice.disconnect}
               onStart={voice.startSession}
+              onBargeIn={voice.bargeIn}
               errorMessage={voice.errorMessage}
               roomName={voice.roomName}
               audioLevel={voice.audioLevel}

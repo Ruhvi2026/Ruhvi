@@ -9,6 +9,11 @@ import {
   RemoteParticipant,
 } from 'livekit-client';
 import { VoiceConnectionState } from '@/components/co-founder/LiveVoiceVisualizer';
+import {
+  GeminiLiveBrowserClient,
+  type GeminiLiveFunctionCall,
+  type GeminiLiveFunctionResponse,
+} from '@/lib/livekit/gemini-live-browser';
 
 export interface UseLiveKitVoiceOptions {
   onTranscript?: (
@@ -68,9 +73,9 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
   >([]);
   const [hasBengaliVoice, setHasBengaliVoice] = useState<boolean>(false);
   const [isFallback, setIsFallback] = useState<boolean>(false);
-  const [voiceMode, setVoiceMode] = useState<'idle' | 'livekit' | 'fallback'>(
-    'idle'
-  );
+  const [voiceMode, setVoiceMode] = useState<
+    'idle' | 'gemini-live' | 'livekit' | 'fallback'
+  >('idle');
   const [fallbackReason, setFallbackReason] = useState<string>('');
 
   const selectedProviderRef = useRef<string | undefined>(options.provider);
@@ -130,6 +135,7 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
   }, []);
 
   const roomRef = useRef<Room | null>(null);
+  const geminiLiveRef = useRef<GeminiLiveBrowserClient | null>(null);
   const audioElementsRef = useRef<HTMLAudioElement[]>([]);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -143,6 +149,13 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
 
   // Cleanup audio elements helper
   const cleanupAudio = useCallback(() => {
+    if (geminiLiveRef.current) {
+      try {
+        geminiLiveRef.current.disconnect();
+      } catch {}
+      geminiLiveRef.current = null;
+    }
+
     audioElementsRef.current.forEach((el) => {
       try {
         el.pause();
@@ -363,10 +376,14 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
 
         const res = await fetch('/api/admin/co-founder/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream, application/json',
+          },
           body: JSON.stringify({
             messages: conversationHistoryRef.current,
             channel: 'voice',
+            stream: true,
             provider: selectedProviderRef.current,
             model: selectedModelRef.current,
             language: selectedLangRef.current,
@@ -383,9 +400,73 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
           );
         }
 
-        const data = await res.json();
-        const responseText =
-          data.response || "I'm reviewing that now, Founder.";
+        let responseText = '';
+        let metaProvider: string | undefined;
+        let metaModel: string | undefined;
+        let metaFallback: boolean | undefined;
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/event-stream') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() || '';
+
+            for (const block of blocks) {
+              let eventName = 'token';
+              let dataStr = '';
+              for (const line of block.split('\n')) {
+                if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                else if (line.startsWith('data:'))
+                  dataStr = line.slice(5).trim();
+              }
+              if (!dataStr) continue;
+              try {
+                const payload = JSON.parse(dataStr);
+                if (eventName === 'start') {
+                  metaProvider = payload.provider;
+                  metaModel = payload.model;
+                } else if (
+                  eventName === 'token' &&
+                  typeof payload === 'string'
+                ) {
+                  responseText += payload;
+                } else if (
+                  eventName === 'token' &&
+                  typeof payload?.token === 'string'
+                ) {
+                  responseText += payload.token;
+                } else if (eventName === 'done') {
+                  if (payload.responseText) responseText = payload.responseText;
+                  metaProvider = payload.provider || metaProvider;
+                  metaModel = payload.model || metaModel;
+                } else if (eventName === 'error' && payload?.message) {
+                  throw new Error(payload.message);
+                }
+              } catch (parseErr) {
+                if (parseErr instanceof Error && eventName === 'error') {
+                  throw parseErr;
+                }
+              }
+            }
+          }
+        } else {
+          const data = await res.json();
+          responseText = data.response || '';
+          metaProvider = data.provider;
+          metaModel = data.model;
+          metaFallback = data.fallbackUsed;
+        }
+
+        if (!responseText) {
+          responseText = "I'm reviewing that now, Founder.";
+        }
 
         conversationHistoryRef.current.push({
           sender: 'assistant',
@@ -393,9 +474,9 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
         });
 
         options.onTranscript?.('assistant', responseText, {
-          provider: data.provider,
-          model: data.model,
-          fallbackUsed: data.fallbackUsed,
+          provider: metaProvider,
+          model: metaModel,
+          fallbackUsed: metaFallback,
         });
         setInterimTranscript('');
         speakResponse(responseText);
@@ -587,15 +668,162 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
         return;
       }
 
-      // Start audio level visualizer loop
-      startAudioAnalyser(micStream);
+      // 2. Primary Path: Gemini Multimodal Live Direct Audio WebSocket
+      let geminiConnected = false;
+      let geminiFailureReason = '';
 
-      // Start continuous speech recognition
+      try {
+        const liveRes = await fetch('/api/admin/co-founder/live-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: selectedModelRef.current,
+            language: selectedLangRef.current,
+            voiceStyle: voiceStyleRef.current,
+          }),
+        });
+
+        if (!liveRes.ok) {
+          const errJson = await liveRes.json().catch(() => ({}));
+          throw new Error(
+            errJson.error || `Gemini Live session failed (${liveRes.status})`
+          );
+        }
+
+        const liveSession = await liveRes.json();
+        if (!liveSession?.wsUrl || !liveSession?.model) {
+          throw new Error('Incomplete Gemini Live session payload');
+        }
+
+        const executeLiveTools = async (
+          calls: GeminiLiveFunctionCall[]
+        ): Promise<GeminiLiveFunctionResponse[]> => {
+          setInterimTranscript(
+            `Running ${calls.map((c) => c.name).join(', ')}...`
+          );
+          const results = await Promise.all(
+            calls.map(async (call) => {
+              try {
+                const toolRes = await fetch(
+                  '/api/admin/co-founder/tools/execute',
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      toolName: call.name,
+                      args: call.args,
+                    }),
+                  }
+                );
+                const payload = await toolRes.json().catch(() => ({}));
+                return {
+                  id: call.id,
+                  name: call.name,
+                  response: toolRes.ok
+                    ? (payload as Record<string, unknown>)
+                    : { error: payload?.error || 'Tool execution failed' },
+                };
+              } catch (err: any) {
+                return {
+                  id: call.id,
+                  name: call.name,
+                  response: { error: err?.message || 'Tool execution failed' },
+                };
+              }
+            })
+          );
+          setInterimTranscript('');
+          return results;
+        };
+
+        const client = new GeminiLiveBrowserClient({
+          wsUrl: liveSession.wsUrl,
+          model: liveSession.model,
+          voiceName: liveSession.voiceName,
+          systemPrompt: liveSession.systemPrompt,
+          tools: liveSession.tools,
+          micStream,
+          onToolCall: executeLiveTools,
+          onStateChange: (nextState) => {
+            if (nextState === 'closed') return;
+            setState(nextState);
+          },
+          onAudioLevel: (lvl) => {
+            setAudioLevel(lvl);
+          },
+          onUserTranscript: (text, isFinal) => {
+            if (!isFinal) {
+              setInterimTranscript(text);
+            } else {
+              setInterimTranscript('');
+              conversationHistoryRef.current.push({ sender: 'user', text });
+              options.onTranscript?.('user', text);
+            }
+          },
+          onAssistantTranscript: (text, isFinal) => {
+            if (isFinal && text) {
+              conversationHistoryRef.current.push({
+                sender: 'assistant',
+                text,
+              });
+              options.onTranscript?.('assistant', text, {
+                provider: 'gemini-live',
+                model: liveSession.model,
+              });
+            }
+          },
+          onInterrupted: () => {
+            setInterimTranscript('');
+          },
+          onError: (err) => {
+            console.warn('[GeminiLive] Runtime warning:', err.message);
+          },
+          onClose: () => {
+            geminiLiveRef.current = null;
+          },
+        });
+
+        await client.connect();
+        geminiLiveRef.current = client;
+        geminiConnected = true;
+        setIsFallback(false);
+        setVoiceMode('gemini-live');
+        setFallbackReason('');
+        setRoomName('gemini-live-realtime');
+        setIsMuted(false);
+        setState('listening');
+
+        const greetingPrompt =
+          selectedLangRef.current === 'bn-IN' ||
+          voiceStyleRef.current === 'spoken_bengali'
+            ? 'Greet the Founder warmly in 1 brief spoken Bengali sentence (like "নমস্কার ফাউন্ডার! আমি রেডি, আজ কী নিয়ে আলোচনা করবেন?") and wait.'
+            : voiceStyleRef.current === 'banglish'
+              ? 'Greet the Founder warmly in 1 brief Banglish sentence and ask how you can help today.'
+              : 'Greet the Founder in 1 brief energetic sentence and ask how you can help today.';
+        client.sendText(greetingPrompt);
+        return;
+      } catch (geminiErr: any) {
+        geminiFailureReason = geminiErr?.message || 'Gemini Live unavailable';
+        console.warn(
+          'Gemini Live connection unavailable, falling back to LiveKit / Web Speech:',
+          geminiErr
+        );
+        if (geminiLiveRef.current) {
+          try {
+            geminiLiveRef.current.disconnect();
+          } catch {}
+          geminiLiveRef.current = null;
+        }
+      }
+
+      if (geminiConnected) return;
+
+      // 3. Fallback Path: LiveKit WebRTC + Browser Speech Recognition / Streaming Chat
+      startAudioAnalyser(micStream);
       startSpeechRecognition();
 
-      // 2. Fetch LiveKit token from secure Next.js API
       let connectedToLiveKit = false;
-      let failureReason = '';
+      let failureReason = geminiFailureReason;
 
       try {
         const res = await fetch('/api/admin/co-founder/token', {
@@ -614,7 +842,6 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
         const { token, url, roomName: serverRoom } = await res.json();
         setRoomName(serverRoom);
 
-        // 3. Initialize LiveKit Room client (for WebRTC relay/collab)
         const room = new Room({
           adaptiveStream: true,
           dynacast: true,
@@ -630,13 +857,12 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
           disconnect();
         });
 
-        // Handle incoming remote audio tracks if agent is running
         room.on(
           RoomEvent.TrackSubscribed,
           (
             track: Track,
-            publication: RemoteTrackPublication,
-            participant: RemoteParticipant
+            _publication: RemoteTrackPublication,
+            _participant: RemoteParticipant
           ) => {
             if (track.kind === Track.Kind.Audio) {
               const el = track.attach();
@@ -646,7 +872,6 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
           }
         );
 
-        // Connect to LiveKit SFU
         await room.connect(url, token);
         await room.localParticipant.setMicrophoneEnabled(true);
 
@@ -655,7 +880,6 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
         setVoiceMode('livekit');
         setFallbackReason('');
 
-        // Dispatch agent in background if cloud worker present
         fetch('/api/admin/co-founder/agent/dispatch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -663,7 +887,9 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
         }).catch(() => {});
       } catch (liveKitErr: any) {
         failureReason =
-          liveKitErr?.message || 'LiveKit Cloud connection unavailable';
+          liveKitErr?.message ||
+          geminiFailureReason ||
+          'LiveKit Cloud connection unavailable';
         console.warn(
           'LiveKit Cloud connection unavailable, falling back to Web Speech API:',
           liveKitErr
@@ -678,7 +904,6 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
       setIsMuted(false);
       setState('listening');
 
-      // Welcome voice greeting on initial connect
       setTimeout(() => {
         if (connectedToLiveKit) {
           speakResponse(
@@ -710,18 +935,35 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
    * Toggle local microphone mute
    */
   const toggleMute = useCallback(async () => {
+    const newMuted = !isMuted;
+    if (geminiLiveRef.current) {
+      geminiLiveRef.current.setMuted(newMuted);
+      setIsMuted(newMuted);
+      return;
+    }
     if (roomRef.current?.localParticipant) {
-      const newMuted = !isMuted;
       await roomRef.current.localParticipant.setMicrophoneEnabled(!newMuted);
       setIsMuted(newMuted);
     } else if (micStreamRef.current) {
-      const newMuted = !isMuted;
       micStreamRef.current.getAudioTracks().forEach((t) => {
         t.enabled = !newMuted;
       });
       setIsMuted(newMuted);
     }
   }, [isMuted]);
+
+  const bargeIn = useCallback(() => {
+    if (geminiLiveRef.current) {
+      geminiLiveRef.current.bargeIn();
+      return;
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeakingRef.current = false;
+    setState('listening');
+    setAudioLevel(0);
+  }, []);
 
   // Clean up on component unmount
   useEffect(() => {
@@ -745,6 +987,7 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
     startSession,
     disconnect,
     toggleMute,
+    bargeIn,
     speakResponse,
     testVoice,
   };

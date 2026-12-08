@@ -162,6 +162,7 @@ export default function AdminAiChatPage() {
             onToggleMute={voice.toggleMute}
             onDisconnect={voice.disconnect}
             onStart={voice.startSession}
+            onBargeIn={voice.bargeIn}
             errorMessage={voice.errorMessage}
             roomName={voice.roomName}
             isFallback={voice.isFallback}

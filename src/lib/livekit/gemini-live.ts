@@ -7,6 +7,8 @@ import 'server-only';
  * The Gemini API key remains strictly server-side.
  */
 
+export const DEFAULT_GEMINI_LIVE_MODEL = 'models/gemini-3.1-flash-live-preview';
+
 export interface GeminiLiveConfig {
   apiKey?: string;
   model?: string;
@@ -24,6 +26,7 @@ export interface GeminiLiveConfig {
 export interface GeminiLiveSessionEventHandlers {
   onAudioData?: (base64Pcm: string) => void;
   onTextDelta?: (text: string) => void;
+  onInputTranscript?: (text: string) => void;
   onInterrupted?: () => void;
   onTurnComplete?: () => void;
   onToolCall?: (
@@ -52,7 +55,10 @@ export class GeminiLiveSession {
         config.apiKey ||
         process.env.GEMINI_LIVE_API_KEY ||
         process.env.GEMINI_API_KEY,
-      model: config.model || 'models/gemini-2.0-flash-exp',
+      model:
+        config.model ||
+        process.env.GEMINI_LIVE_MODEL ||
+        DEFAULT_GEMINI_LIVE_MODEL,
       voiceName: config.voiceName || 'Aoede',
       systemInstruction: config.systemInstruction,
       tools: config.tools,
@@ -69,7 +75,7 @@ export class GeminiLiveSession {
     }
 
     const host = 'generativelanguage.googleapis.com';
-    const path = `/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${this.config.apiKey}`;
+    const path = `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${this.config.apiKey}`;
     const wsUrl = `wss://${host}${path}`;
 
     // Use standard global WebSocket (built-in to Node 20+ and browser runtimes)
@@ -126,6 +132,8 @@ export class GeminiLiveSession {
             },
           },
         },
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
       },
     };
 
@@ -224,8 +232,18 @@ export class GeminiLiveSession {
         this.handlers.onInterrupted?.();
       }
 
-      // 2. Model audio parts & text parts
-      const parts = message.serverContent?.modelTurn?.parts || [];
+      // 2. Model audio parts, text parts, and live audio transcriptions
+      const serverContent = message.serverContent;
+      if (serverContent?.inputTranscription?.text) {
+        this.handlers.onInputTranscript?.(
+          serverContent.inputTranscription.text
+        );
+      }
+      if (serverContent?.outputTranscription?.text) {
+        this.handlers.onTextDelta?.(serverContent.outputTranscription.text);
+      }
+
+      const parts = serverContent?.modelTurn?.parts || [];
       for (const part of parts) {
         if (part.inlineData && part.inlineData.data) {
           this.handlers.onAudioData?.(part.inlineData.data);
