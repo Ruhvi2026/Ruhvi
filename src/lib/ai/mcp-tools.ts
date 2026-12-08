@@ -1914,13 +1914,15 @@ function registerWriteTools(server: McpServer, ctx: McpRequestContext) {
   // -------------------------------------------------------------------------
   server.tool(
     'create_offer',
-    'Create a promotion/offer draft in the promotions table (inactive until approved via RuhChat).',
+    'Create a promotion/offer draft in the promotions table (inactive until approved via RuhChat; pass coupon_code so checkout discount activates on Yes).',
     {
       title: safeStringSchema(128),
       description: z.string().max(512).optional(),
       discount_type: z.enum(['percentage', 'fixed']).default('percentage'),
       discount_value: z.number().positive().default(10),
       applicable_to: z.string().default('all'),
+      coupon_code: z.string().max(32).optional(),
+      min_order_amount: z.number().nonnegative().optional(),
       is_active: z.boolean().default(false),
     },
     async (args) => {
@@ -1945,7 +1947,13 @@ function registerWriteTools(server: McpServer, ctx: McpRequestContext) {
             text: JSON.stringify(
               {
                 ...data,
-                note: 'Promotion saved as inactive draft. Call propose_for_founder_approval with action_type="activate_promotion_offer" to request Founder Yes/No in RuhChat.',
+                ...(args.coupon_code
+                  ? { suggested_coupon_code: args.coupon_code.toUpperCase() }
+                  : {}),
+                ...(args.min_order_amount !== undefined
+                  ? { suggested_min_order_amount: args.min_order_amount }
+                  : {}),
+                note: 'Promotion saved as inactive draft. Call propose_for_founder_approval with action_type="activate_promotion_offer" (include coupon_code in action_payload if checkout coupon should activate too) to request Founder Yes/No in RuhChat.',
               },
               null,
               2

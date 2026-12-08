@@ -65,7 +65,7 @@ export function buildOpenJarvisHeaders(
 }
 
 function isCloudflareAccessRedirect(res: Response): boolean {
-  const location = res.headers.get('location') || '';
+  const location = res.headers?.get?.('location') || '';
   return (
     res.status === 302 ||
     (res.status === 403 && location.includes('cloudflareaccess.com')) ||
@@ -161,7 +161,7 @@ export async function chatWithOpenJarvis(
   }
 
   const payload: Record<string, unknown> = {
-    model: request.model || 'gemini-3.5-flash',
+    model: request.model || 'gemini-3.5-flash-lite',
     messages: request.messages,
   };
   if (request.agent) {

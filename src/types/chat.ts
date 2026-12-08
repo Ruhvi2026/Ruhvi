@@ -116,6 +116,12 @@ export interface ChatMessage {
   pinned_by?: string | null;
   voice_note_id?: string | null;
   voice_note?: VoiceNoteMetadata | null;
+  approval_meta?: {
+    approvalId: string;
+    status: string;
+    actionType?: string;
+    canRollback?: boolean;
+  } | null;
   // Joined
   sender?: ChatUserProfile;
   attachments?: ChatAttachment[];

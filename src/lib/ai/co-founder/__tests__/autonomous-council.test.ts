@@ -6,6 +6,7 @@ import {
 } from '@/lib/ai/co-founder/ruhchat-approval';
 import { validateActionPayloadSanity } from '@/lib/ai/co-founder/security';
 import { TOOL_PERMISSION_MAP } from '@/lib/ai/mcp-auth';
+import { chatWithOpenJarvis } from '@/lib/openjarvis/client';
 import {
   listOpenJarvisMcpTools,
   callOpenJarvisMcpTool,
@@ -39,6 +40,9 @@ describe('Two-Way Autonomous Council, RuhChat Approvals & OpenJarvis MCP', () =>
     expect(parseApprovalReplyDecision('No')).toBe('rejected');
     expect(parseApprovalReplyDecision('না')).toBe('rejected');
     expect(parseApprovalReplyDecision('বাদ দাও')).toBe('rejected');
+    expect(parseApprovalReplyDecision('rollback')).toBe('rollback');
+    expect(parseApprovalReplyDecision('রোলব্যাক')).toBe('rollback');
+    expect(parseApprovalReplyDecision('ফেরত নাও')).toBe('rollback');
     expect(
       parseApprovalReplyDecision(
         'আমি ভাবছি আগামীকাল অফারটা নিয়ে আরেকটু ভাবব, এখন না।'
@@ -201,5 +205,26 @@ describe('Two-Way Autonomous Council, RuhChat Approvals & OpenJarvis MCP', () =>
     expect(init.headers['CF-Access-Client-Id']).toBe('cf_id_test');
     expect(init.headers['CF-Access-Client-Secret']).toBe('cf_sec_test');
     expect(init.headers.Authorization).toBe('Bearer oj_sk_test_123');
+  });
+
+  it('uses gemini-3.5-flash-lite as fast default model in chatWithOpenJarvis', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        model: 'gemini-3.5-flash-lite',
+        choices: [{ message: { content: 'Ready.' } }],
+      }),
+    });
+    global.fetch = fetchMock as any;
+
+    const res = await chatWithOpenJarvis({
+      messages: [{ role: 'user', content: 'status?' }],
+    });
+    expect(res.content).toBe('Ready.');
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body);
+    expect(body.model).toBe('gemini-3.5-flash-lite');
   });
 });

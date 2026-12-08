@@ -10,10 +10,16 @@ import { cookies } from 'next/headers';
 import { verifySessionToken } from '@/lib/auth/verify-session';
 import { getServiceClient } from '@/lib/supabase/service';
 
-async function getAuthenticatedStaff() {
+async function getAuthenticatedStaff(req?: Request) {
   const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get('__session')?.value;
-  const decoded = await verifySessionToken(sessionCookie);
+  let token = cookieStore.get('__session')?.value;
+  if (!token && req) {
+    const authHeader = req.headers.get('authorization');
+    if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+      token = authHeader.substring(7).trim();
+    }
+  }
+  const decoded = await verifySessionToken(token);
   if (!decoded) return null;
   const supabase = getServiceClient();
   const { data: user } = await supabase
@@ -48,7 +54,7 @@ export async function GET(
 ) {
   try {
     const { id: conversationId } = await context.params;
-    const staffUser = await getAuthenticatedStaff();
+    const staffUser = await getAuthenticatedStaff(_req);
     if (!staffUser)
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
@@ -86,9 +92,64 @@ export async function GET(
     const { data: messages, error } = await query;
     if (error) throw error;
 
+    // Batch-fetch live approval statuses for any AI Co-Founder proposal cards
+    const approvalIds = Array.from(
+      new Set(
+        (messages || [])
+          .map((m: any) => {
+            const match =
+              typeof m.text_content === 'string'
+                ? m.text_content.match(/\[APPROVAL_ID:([0-9a-f-]{36})\]/i)
+                : null;
+            return match ? match[1] : null;
+          })
+          .filter((id: string | null): id is string => Boolean(id))
+      )
+    );
+
+    const approvalMap = new Map<
+      string,
+      {
+        approvalId: string;
+        status: string;
+        actionType?: string;
+        canRollback: boolean;
+      }
+    >();
+
+    if (approvalIds.length > 0) {
+      const { data: approvals } = await supabase
+        .from('co_founder_approvals')
+        .select('id, status, action_type, execution_result')
+        .in('id', approvalIds);
+      for (const app of approvals || []) {
+        approvalMap.set(app.id, {
+          approvalId: app.id,
+          status: app.status,
+          actionType: app.action_type,
+          canRollback:
+            app.status === 'executed' &&
+            Boolean((app.execution_result as any)?.rollbackSnapshot),
+        });
+      }
+    }
+
     // Enrich with sender profiles, attachments, mentions, entity refs, and voice notes
     const enriched = await Promise.all(
       (messages || []).map(async (msg: any) => {
+        const match =
+          typeof msg.text_content === 'string'
+            ? msg.text_content.match(/\[APPROVAL_ID:([0-9a-f-]{36})\]/i)
+            : null;
+        const msgApprovalId = match ? match[1] : null;
+        const approvalMeta = msgApprovalId
+          ? approvalMap.get(msgApprovalId) || {
+              approvalId: msgApprovalId,
+              status: 'pending',
+              canRollback: false,
+            }
+          : null;
+
         const [
           senderRes,
           attachRes,
@@ -135,6 +196,7 @@ export async function GET(
           entity_refs: entityRes.data || [],
           reactions: reactionRes.data || [],
           voice_note: voiceNoteRes?.data || null,
+          ...(approvalMeta ? { approval_meta: approvalMeta } : {}),
         };
       })
     );
@@ -156,7 +218,7 @@ export async function POST(
 ) {
   try {
     const { id: conversationId } = await context.params;
-    const staffUser = await getAuthenticatedStaff();
+    const staffUser = await getAuthenticatedStaff(req);
     if (!staffUser)
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 

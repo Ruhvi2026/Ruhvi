@@ -16,6 +16,10 @@ import {
   completeMarketingDispatch,
 } from '@/lib/cron/automation-ledger';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   try {
     // Vercel Cron secures the route via Authorization header matching CRON_SECRET (fail-closed)

@@ -6,6 +6,7 @@ import { processRuhChatApprovalDecision } from '@/lib/ai/co-founder/ruhchat-appr
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -56,11 +57,16 @@ export async function POST(req: NextRequest) {
     const reason =
       typeof body?.reason === 'string' ? body.reason.trim() : undefined;
 
-    if (!approvalId || (decision !== 'approved' && decision !== 'rejected')) {
+    if (
+      !approvalId ||
+      (decision !== 'approved' &&
+        decision !== 'rejected' &&
+        decision !== 'rollback')
+    ) {
       return NextResponse.json(
         {
           error:
-            'approvalId and decision ("approved" | "rejected") are required',
+            'approvalId and decision ("approved" | "rejected" | "rollback") are required',
         },
         { status: 400 }
       );

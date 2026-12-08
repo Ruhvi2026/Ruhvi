@@ -31,11 +31,12 @@ export function MessageBubble({
   const [showActions, setShowActions] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [approvalBusy, setApprovalBusy] = useState<
-    'approved' | 'rejected' | null
+    'approved' | 'rejected' | 'rollback' | null
   >(null);
   const [approvalResult, setApprovalResult] = useState<{
     status: string;
     message: string;
+    canRollback?: boolean;
   } | null>(null);
 
   const approvalMatch =
@@ -43,6 +44,17 @@ export function MessageBubble({
       ? msg.text_content.match(/\[APPROVAL_ID:([0-9a-f-]{36})\]/i)
       : null;
   const approvalId = approvalMatch ? approvalMatch[1] : null;
+  const persistedMeta = msg.approval_meta;
+  const effectiveApprovalStatus =
+    approvalResult?.status || persistedMeta?.status || 'pending';
+  const canRollback =
+    effectiveApprovalStatus === 'executed' &&
+    (approvalResult
+      ? Boolean(approvalResult.canRollback)
+      : Boolean(persistedMeta?.canRollback));
+  const isFinalOrActed =
+    approvalResult !== null ||
+    (persistedMeta != null && persistedMeta.status !== 'pending');
   const displayText =
     typeof msg.text_content === 'string'
       ? msg.text_content
@@ -50,8 +62,11 @@ export function MessageBubble({
           .trimEnd()
       : msg.text_content;
 
-  const handleApprovalClick = async (decision: 'approved' | 'rejected') => {
-    if (!approvalId || approvalBusy || approvalResult) return;
+  const handleApprovalClick = async (
+    decision: 'approved' | 'rejected' | 'rollback'
+  ) => {
+    if (!approvalId || approvalBusy) return;
+    if (decision !== 'rollback' && isFinalOrActed) return;
     setApprovalBusy(decision);
     try {
       const res = await fetch('/api/internal-chat/approvals/respond', {
@@ -65,12 +80,19 @@ export function MessageBubble({
         }),
       });
       const data = await res.json();
+      const nextStatus =
+        data?.status ||
+        (decision === 'approved'
+          ? 'executed'
+          : decision === 'rollback'
+            ? 'revoked'
+            : 'rejected');
       setApprovalResult({
-        status:
-          data?.status || (decision === 'approved' ? 'executed' : 'rejected'),
+        status: nextStatus,
         message:
           data?.message ||
           (res.ok ? 'Processed' : data?.error || 'Failed to process decision'),
+        canRollback: nextStatus === 'executed' && res.ok,
       });
     } catch {
       setApprovalResult({
@@ -187,22 +209,43 @@ export function MessageBubble({
                 )}
               {approvalId && isAdmin && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5">
-                  {approvalResult ? (
-                    <span
-                      className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium ${
-                        approvalResult.status === 'executed'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : approvalResult.status === 'rejected'
-                            ? 'bg-rose-500/20 text-rose-300'
-                            : 'bg-amber-500/20 text-amber-300'
-                      }`}
-                    >
-                      {approvalResult.status === 'executed'
-                        ? '✅ Approved & Live'
-                        : approvalResult.status === 'rejected'
-                          ? '❌ Cancelled'
-                          : approvalResult.message}
-                    </span>
+                  {isFinalOrActed ? (
+                    <>
+                      <span
+                        className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium ${
+                          effectiveApprovalStatus === 'executed'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : effectiveApprovalStatus === 'rejected'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : effectiveApprovalStatus === 'revoked'
+                                ? 'bg-slate-500/25 text-slate-200'
+                                : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {effectiveApprovalStatus === 'executed'
+                          ? '✅ Approved & Live'
+                          : effectiveApprovalStatus === 'rejected'
+                            ? '❌ Cancelled'
+                            : effectiveApprovalStatus === 'revoked'
+                              ? '↩️ Rolled Back'
+                              : effectiveApprovalStatus === 'expired'
+                                ? '⌛ Expired'
+                                : approvalResult?.message ||
+                                  effectiveApprovalStatus}
+                      </span>
+                      {canRollback && (
+                        <button
+                          type="button"
+                          disabled={approvalBusy !== null}
+                          onClick={() => handleApprovalClick('rollback')}
+                          className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+                        >
+                          {approvalBusy === 'rollback'
+                            ? 'Rolling back...'
+                            : '↩️ Rollback'}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <>
                       <button

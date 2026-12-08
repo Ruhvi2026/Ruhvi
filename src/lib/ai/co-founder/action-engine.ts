@@ -531,6 +531,11 @@ async function executeApprovedBusinessActionInternal(
                 couponId: newCoupon.id,
                 code: newCoupon.code,
                 discountValue: newCoupon.discount_value,
+                rollbackSnapshot: {
+                  kind: 'create_coupon',
+                  couponCreatedNew: true,
+                  couponId: newCoupon.id,
+                },
                 actionId,
                 completedAt: new Date().toISOString(),
               },
@@ -693,6 +698,9 @@ async function executeApprovedBusinessActionInternal(
       case 'update_website_banners': {
         const affectedEntities: { type: string; id: string }[] = [];
         const updatedSections: string[] = [];
+        const rollbackSnapshot: Record<string, any> = {
+          kind: 'update_website_banners',
+        };
 
         const announcementFields = [
           'banner_enabled',
@@ -708,6 +716,13 @@ async function executeApprovedBusinessActionInternal(
         }
 
         if (Object.keys(announcementPatch).length > 0) {
+          const { data: beforeStore } = await supabase
+            .from('store_settings')
+            .select('banner_enabled, banner_text, banner_color, banner_link')
+            .eq('id', 'global')
+            .maybeSingle();
+          rollbackSnapshot.storeSettingsBefore = beforeStore || null;
+
           const { error: storeErr } = await supabase
             .from('store_settings')
             .update({
@@ -750,6 +765,7 @@ async function executeApprovedBusinessActionInternal(
             .select('value')
             .eq('key', 'homepage')
             .maybeSingle();
+          rollbackSnapshot.homepageBefore = currentRow?.value ?? null;
           const merged = {
             ...(currentRow?.value && typeof currentRow.value === 'object'
               ? currentRow.value
@@ -783,7 +799,12 @@ async function executeApprovedBusinessActionInternal(
           supabase,
           approvalRecord,
           actionId,
-          { updatedSections, announcementPatch, homepagePatch },
+          {
+            updatedSections,
+            announcementPatch,
+            homepagePatch,
+            rollbackSnapshot,
+          },
           'co_founder_execute_banner_update',
           'website_management',
           'homepage'
@@ -806,6 +827,9 @@ async function executeApprovedBusinessActionInternal(
         const nowIso = new Date().toISOString();
         let targetId = effectivePayload.blog_id as string | undefined;
         const slug = effectivePayload.slug as string | undefined;
+        let rollbackSnapshot: Record<string, any> = {
+          kind: 'publish_blog_post',
+        };
 
         if (!targetId && slug) {
           const { data: existing } = await supabase
@@ -818,6 +842,20 @@ async function executeApprovedBusinessActionInternal(
 
         let publishedPost: any;
         if (targetId) {
+          const { data: prevPost } = await supabase
+            .from('blog_posts')
+            .select(
+              'id, slug, status, is_published, published_at, title, excerpt, content, meta_title, meta_description, h1_tag, seo_keywords, cover_image, cover_image_alt'
+            )
+            .eq('id', targetId)
+            .maybeSingle();
+          rollbackSnapshot = {
+            kind: 'publish_blog_post',
+            createdNew: false,
+            id: targetId,
+            priorFields: prevPost || null,
+          };
+
           const updatePatch: Record<string, any> = {
             status: 'published',
             is_published: true,
@@ -879,6 +917,12 @@ async function executeApprovedBusinessActionInternal(
             .single();
           if (error) throw error;
           publishedPost = data;
+          rollbackSnapshot = {
+            kind: 'publish_blog_post',
+            createdNew: true,
+            id: publishedPost.id,
+            slug: publishedPost.slug,
+          };
         }
 
         try {
@@ -896,7 +940,7 @@ async function executeApprovedBusinessActionInternal(
           supabase,
           approvalRecord,
           actionId,
-          { post: publishedPost },
+          { post: publishedPost, rollbackSnapshot },
           'co_founder_execute_publish_blog',
           'blog',
           publishedPost.id
@@ -914,10 +958,27 @@ async function executeApprovedBusinessActionInternal(
         };
       }
 
-      // ── Activate Promotion / Offer ──────────────────────────────────────
+      // ── Activate Promotion / Offer (with Checkout Coupon & Optional Banner) ─
       case 'activate_promotion_offer': {
+        const nowIso = new Date().toISOString();
+        const rollbackSnapshot: Record<string, any> = {
+          kind: 'activate_promotion_offer',
+        };
+        const affectedEntities: { type: string; id: string }[] = [];
+
         let promo: any;
         if (effectivePayload.promotion_id) {
+          const { data: prevPromo } = await supabase
+            .from('promotions')
+            .select('id, active, start_date, end_date')
+            .eq('id', effectivePayload.promotion_id)
+            .maybeSingle();
+          rollbackSnapshot.promoCreatedNew = false;
+          rollbackSnapshot.promoBefore = prevPromo || {
+            id: effectivePayload.promotion_id,
+            active: false,
+          };
+
           const { data, error } = await supabase
             .from('promotions')
             .update({
@@ -941,8 +1002,7 @@ async function executeApprovedBusinessActionInternal(
               name: effectivePayload.name,
               discount_type: effectivePayload.discount_type || 'percentage',
               discount_value: Number(effectivePayload.discount_value),
-              start_date:
-                effectivePayload.start_date || new Date().toISOString(),
+              start_date: effectivePayload.start_date || nowIso,
               end_date: effectivePayload.end_date || null,
               active: true,
               applicable_to: effectivePayload.applicable_to || 'all',
@@ -951,14 +1011,111 @@ async function executeApprovedBusinessActionInternal(
             .single();
           if (error) throw error;
           promo = data;
+          rollbackSnapshot.promoCreatedNew = true;
+          rollbackSnapshot.promoId = promo.id;
+        }
+        affectedEntities.push({ type: 'promotion', id: promo.id });
+
+        // Wire live checkout coupon if coupon_code provided (since checkout validates `coupons`)
+        let activatedCoupon: any = null;
+        const rawCode =
+          typeof effectivePayload.coupon_code === 'string'
+            ? effectivePayload.coupon_code
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-Z0-9_-]/g, '')
+            : '';
+        if (rawCode) {
+          const normalizedDiscountType =
+            promo.discount_type === 'fixed' ? 'flat' : promo.discount_type;
+          const couponPatch = {
+            discount_type: normalizedDiscountType || 'percentage',
+            discount_value: Number(promo.discount_value),
+            min_order_amount: Number(effectivePayload.min_order_amount || 0),
+            is_active: true,
+            ...(promo.end_date ? { expires_at: promo.end_date } : {}),
+          };
+
+          const { data: existingCoupon } = await supabase
+            .from('coupons')
+            .select(
+              'id, code, is_active, discount_type, discount_value, min_order_amount, expires_at'
+            )
+            .eq('code', rawCode)
+            .maybeSingle();
+
+          if (existingCoupon) {
+            rollbackSnapshot.couponCreatedNew = false;
+            rollbackSnapshot.couponBefore = existingCoupon;
+            const { data: updatedCoupon, error: cUpdErr } = await supabase
+              .from('coupons')
+              .update(couponPatch)
+              .eq('id', existingCoupon.id)
+              .select('id, code, discount_type, discount_value, is_active')
+              .single();
+            if (cUpdErr) throw cUpdErr;
+            activatedCoupon = updatedCoupon;
+          } else {
+            const { data: insertedCoupon, error: cInsErr } = await supabase
+              .from('coupons')
+              .insert({
+                code: rawCode,
+                ...couponPatch,
+              })
+              .select('id, code, discount_type, discount_value, is_active')
+              .single();
+            if (cInsErr) throw cInsErr;
+            activatedCoupon = insertedCoupon;
+            rollbackSnapshot.couponCreatedNew = true;
+            rollbackSnapshot.couponId = insertedCoupon.id;
+          }
+          if (activatedCoupon?.id) {
+            affectedEntities.push({ type: 'coupon', id: activatedCoupon.id });
+          }
         }
 
-        const affectedEntities = [{ type: 'promotion', id: promo.id }];
+        // Optional synchronized announcement bar update
+        if (effectivePayload.banner_text) {
+          const { data: beforeStore } = await supabase
+            .from('store_settings')
+            .select('banner_enabled, banner_text, banner_color, banner_link')
+            .eq('id', 'global')
+            .maybeSingle();
+          rollbackSnapshot.storeSettingsBefore = beforeStore || null;
+          await supabase
+            .from('store_settings')
+            .update({
+              banner_enabled:
+                effectivePayload.banner_enabled !== undefined
+                  ? Boolean(effectivePayload.banner_enabled)
+                  : true,
+              banner_text: String(effectivePayload.banner_text),
+              ...(effectivePayload.banner_link
+                ? { banner_link: String(effectivePayload.banner_link) }
+                : {}),
+              updated_at: nowIso,
+            })
+            .eq('id', 'global');
+          affectedEntities.push({ type: 'store_settings', id: 'global' });
+          try {
+            const { revalidatePath, revalidateTag } =
+              await import('next/cache');
+            const { cacheDelete } = await import('@/lib/redis');
+            revalidateTag('settings');
+            revalidatePath('/');
+            await cacheDelete('storefront:settings');
+          } catch {}
+        }
+
         await finalizeApprovedAction(
           supabase,
           approvalRecord,
           actionId,
-          { promotion: promo },
+          {
+            promotion: promo,
+            ...(activatedCoupon ? { coupon: activatedCoupon } : {}),
+            rollbackSnapshot,
+          },
           'co_founder_execute_activate_promotion',
           'promotion',
           promo.id
@@ -970,8 +1127,10 @@ async function executeApprovedBusinessActionInternal(
           status: 'completed',
           success: true,
           affectedEntities,
-          resultData: promo,
-          voiceSummary: `Promotion "${promo.name}" is now active and live.`,
+          resultData: { promotion: promo, coupon: activatedCoupon },
+          voiceSummary: activatedCoupon
+            ? `Promotion "${promo.name}" and checkout coupon "${activatedCoupon.code}" are now live.`
+            : `Promotion "${promo.name}" is now active and live.`,
           timestamp,
         };
       }
@@ -984,6 +1143,10 @@ async function executeApprovedBusinessActionInternal(
         const slug = effectivePayload.slug as string | undefined;
         const nowIso = new Date().toISOString();
         let updatedRecord: any;
+        let rollbackSnapshot: Record<string, any> = {
+          kind: 'update_seo_metadata',
+          entityType,
+        };
 
         if (entityType === 'product') {
           let q = supabase
@@ -994,6 +1157,14 @@ async function executeApprovedBusinessActionInternal(
           const { data: prod, error: pErr } = await q.maybeSingle();
           if (pErr || !prod)
             throw new Error('Target product not found for SEO update.');
+
+          rollbackSnapshot = {
+            kind: 'update_seo_metadata',
+            entityType: 'product',
+            id: prod.id,
+            slug: prod.slug,
+            seoMetadataBefore: prod.seo_metadata ?? null,
+          };
 
           const nextSeo = {
             ...(prod.seo_metadata && typeof prod.seo_metadata === 'object'
@@ -1023,12 +1194,29 @@ async function executeApprovedBusinessActionInternal(
             if (updated?.slug) revalidatePath(`/products/${updated.slug}`);
           } catch {}
         } else {
-          let q = supabase.from('blog_posts').select('id, slug, title');
+          let q = supabase
+            .from('blog_posts')
+            .select(
+              'id, slug, title, meta_title, meta_description, h1_tag, seo_keywords'
+            );
           if (entityId) q = q.eq('id', entityId);
           else q = q.eq('slug', slug as string);
           const { data: post, error: bErr } = await q.maybeSingle();
           if (bErr || !post)
             throw new Error('Target blog post not found for SEO update.');
+
+          rollbackSnapshot = {
+            kind: 'update_seo_metadata',
+            entityType: 'blog_post',
+            id: post.id,
+            slug: post.slug,
+            blogSeoBefore: {
+              meta_title: post.meta_title ?? null,
+              meta_description: post.meta_description ?? null,
+              h1_tag: post.h1_tag ?? null,
+              seo_keywords: post.seo_keywords ?? [],
+            },
+          };
 
           const patch: Record<string, any> = { updated_at: nowIso };
           for (const k of [
@@ -1059,7 +1247,7 @@ async function executeApprovedBusinessActionInternal(
           supabase,
           approvalRecord,
           actionId,
-          { entityType, updatedRecord },
+          { entityType, updatedRecord, rollbackSnapshot },
           'co_founder_execute_seo_update',
           entityType,
           updatedRecord.id
@@ -1203,6 +1391,7 @@ export async function executeApprovedBusinessAction(
         'update_product',
         'create_coupon',
         'update_coupon_status',
+        'activate_promotion_offer',
       ].includes(request.actionType)
     ) {
       invalidateCoFounderCacheTag('analytics');
@@ -1250,4 +1439,289 @@ async function finalizeApprovedAction(
     entityId,
     changes: executionDetails,
   }).catch(() => {});
+}
+
+export interface RollbackActionResult {
+  success: boolean;
+  approvalId: string;
+  restoredEntities: string[];
+  summary: string;
+  error?: string;
+}
+
+/**
+ * Restores pre-execution state recorded in `execution_result.rollbackSnapshot`
+ * for an already-executed Co-Founder / OpenJarvis approval and marks it revoked.
+ */
+export async function rollbackApprovedBusinessAction(params: {
+  approvalId: string;
+  userId: string;
+  reason?: string;
+}): Promise<RollbackActionResult> {
+  const supabase = getServiceClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: approval, error: fetchErr } = await supabase
+    .from('co_founder_approvals')
+    .select('id, status, action_type, execution_result')
+    .eq('id', params.approvalId)
+    .maybeSingle();
+
+  if (fetchErr || !approval) {
+    return {
+      success: false,
+      approvalId: params.approvalId,
+      restoredEntities: [],
+      summary: 'Approval record not found.',
+      error: 'Approval record not found',
+    };
+  }
+
+  if (approval.status !== 'executed') {
+    return {
+      success: false,
+      approvalId: params.approvalId,
+      restoredEntities: [],
+      summary: `Cannot rollback approval in "${approval.status}" status.`,
+      error: `Approval is "${approval.status}", not "executed"`,
+    };
+  }
+
+  const execResult = (approval.execution_result || {}) as Record<string, any>;
+  const snap = execResult.rollbackSnapshot as Record<string, any> | undefined;
+  if (!snap || typeof snap !== 'object') {
+    return {
+      success: false,
+      approvalId: params.approvalId,
+      restoredEntities: [],
+      summary: 'No rollback snapshot is recorded for this action.',
+      error: 'No rollback snapshot available',
+    };
+  }
+
+  const restoredEntities: string[] = [];
+
+  try {
+    if (snap.storeSettingsBefore) {
+      const { error } = await supabase
+        .from('store_settings')
+        .update({
+          banner_enabled: snap.storeSettingsBefore.banner_enabled,
+          banner_text: snap.storeSettingsBefore.banner_text,
+          banner_color: snap.storeSettingsBefore.banner_color,
+          banner_link: snap.storeSettingsBefore.banner_link,
+          updated_at: nowIso,
+        })
+        .eq('id', 'global');
+      if (error) throw error;
+      restoredEntities.push('store_settings:global');
+    }
+
+    if ('homepageBefore' in snap && snap.homepageBefore !== undefined) {
+      const { error } = await supabase.from('settings').upsert(
+        {
+          key: 'homepage',
+          value: snap.homepageBefore || {},
+          updated_at: nowIso,
+        },
+        { onConflict: 'key' }
+      );
+      if (error) throw error;
+      restoredEntities.push('settings:homepage');
+    }
+
+    if (snap.storeSettingsBefore || 'homepageBefore' in snap) {
+      try {
+        const { revalidatePath, revalidateTag } = await import('next/cache');
+        const { cacheDelete } = await import('@/lib/redis');
+        revalidateTag('settings');
+        revalidatePath('/');
+        await cacheDelete('storefront:settings');
+      } catch {}
+    }
+
+    if (snap.kind === 'publish_blog_post' && snap.id) {
+      if (snap.createdNew) {
+        const { error } = await supabase
+          .from('blog_posts')
+          .update({
+            status: 'draft',
+            is_published: false,
+            published_at: null,
+            updated_at: nowIso,
+          })
+          .eq('id', snap.id);
+        if (error) throw error;
+      } else if (snap.priorFields) {
+        const pf = snap.priorFields;
+        const { error } = await supabase
+          .from('blog_posts')
+          .update({
+            status: pf.status ?? 'draft',
+            is_published: Boolean(pf.is_published),
+            published_at: pf.published_at ?? null,
+            title: pf.title,
+            excerpt: pf.excerpt ?? null,
+            content: pf.content,
+            meta_title: pf.meta_title ?? null,
+            meta_description: pf.meta_description ?? null,
+            h1_tag: pf.h1_tag ?? null,
+            seo_keywords: pf.seo_keywords ?? [],
+            cover_image: pf.cover_image ?? null,
+            cover_image_alt: pf.cover_image_alt ?? null,
+            updated_at: nowIso,
+          })
+          .eq('id', snap.id);
+        if (error) throw error;
+      }
+      restoredEntities.push(`blog_post:${snap.id}`);
+      try {
+        const { revalidatePath } = await import('next/cache');
+        revalidatePath('/blog');
+        if (snap.slug || snap.priorFields?.slug) {
+          revalidatePath(`/blog/${snap.slug || snap.priorFields.slug}`);
+        }
+      } catch {}
+    }
+
+    if (snap.kind === 'activate_promotion_offer') {
+      if (snap.promoCreatedNew && snap.promoId) {
+        const { error } = await supabase
+          .from('promotions')
+          .update({ active: false })
+          .eq('id', snap.promoId);
+        if (error) throw error;
+        restoredEntities.push(`promotion:${snap.promoId}`);
+      } else if (snap.promoBefore?.id) {
+        const { error } = await supabase
+          .from('promotions')
+          .update({
+            active: Boolean(snap.promoBefore.active),
+            start_date: snap.promoBefore.start_date ?? null,
+            end_date: snap.promoBefore.end_date ?? null,
+          })
+          .eq('id', snap.promoBefore.id);
+        if (error) throw error;
+        restoredEntities.push(`promotion:${snap.promoBefore.id}`);
+      }
+    }
+
+    if (snap.couponCreatedNew && snap.couponId) {
+      const { error } = await supabase
+        .from('coupons')
+        .update({ is_active: false })
+        .eq('id', snap.couponId);
+      if (error) throw error;
+      restoredEntities.push(`coupon:${snap.couponId}`);
+    } else if (snap.couponBefore?.id) {
+      const cb = snap.couponBefore;
+      const { error } = await supabase
+        .from('coupons')
+        .update({
+          is_active: Boolean(cb.is_active),
+          discount_type: cb.discount_type,
+          discount_value: cb.discount_value,
+          min_order_amount: cb.min_order_amount,
+          expires_at: cb.expires_at ?? null,
+        })
+        .eq('id', cb.id);
+      if (error) throw error;
+      restoredEntities.push(`coupon:${cb.id}`);
+    }
+
+    if (snap.kind === 'update_seo_metadata' && snap.id) {
+      if (snap.entityType === 'product') {
+        const { error } = await supabase
+          .from('products')
+          .update({
+            seo_metadata: snap.seoMetadataBefore ?? null,
+            updated_at: nowIso,
+          })
+          .eq('id', snap.id);
+        if (error) throw error;
+        restoredEntities.push(`product:${snap.id}`);
+        try {
+          const { revalidatePath } = await import('next/cache');
+          if (snap.slug) revalidatePath(`/products/${snap.slug}`);
+        } catch {}
+      } else if (snap.entityType === 'blog_post' && snap.blogSeoBefore) {
+        const { error } = await supabase
+          .from('blog_posts')
+          .update({ ...snap.blogSeoBefore, updated_at: nowIso })
+          .eq('id', snap.id);
+        if (error) throw error;
+        restoredEntities.push(`blog_post:${snap.id}`);
+        try {
+          const { revalidatePath } = await import('next/cache');
+          if (snap.slug) revalidatePath(`/blog/${snap.slug}`);
+        } catch {}
+      }
+    }
+
+    if (restoredEntities.length === 0) {
+      return {
+        success: false,
+        approvalId: params.approvalId,
+        restoredEntities: [],
+        summary: 'Rollback snapshot did not match any restorable entities.',
+        error: 'Nothing to restore',
+      };
+    }
+
+    const { data: casUpdated, error: casErr } = await supabase
+      .from('co_founder_approvals')
+      .update({
+        status: 'revoked',
+        execution_result: {
+          ...execResult,
+          status: 'rolled_back',
+          rolledBackAt: nowIso,
+          rolledBackBy: params.userId,
+          rollbackReason: params.reason || null,
+          restoredEntities,
+        },
+        updated_at: nowIso,
+      })
+      .eq('id', params.approvalId)
+      .eq('status', 'executed')
+      .select('id')
+      .maybeSingle();
+
+    if (casErr || !casUpdated) {
+      return {
+        success: false,
+        approvalId: params.approvalId,
+        restoredEntities,
+        summary: 'Rollback already processed or approval state changed.',
+        error: casErr?.message || 'State conflict during rollback',
+      };
+    }
+
+    await logAuditEvent({
+      portal: 'admin',
+      action: 'co_founder_rollback_action',
+      entityType: approval.action_type,
+      entityId: params.approvalId,
+      changes: {
+        restoredEntities,
+        rolledBackBy: params.userId,
+        reason: params.reason || null,
+      },
+    }).catch(() => {});
+
+    return {
+      success: true,
+      approvalId: params.approvalId,
+      restoredEntities,
+      summary: `Rolled back ${approval.action_type} cleanly (${restoredEntities.join(', ')}).`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      approvalId: params.approvalId,
+      restoredEntities,
+      summary: `Rollback failed: ${err?.message || 'Unknown error'}`,
+      error: err?.message || 'Rollback failed',
+    };
+  }
 }

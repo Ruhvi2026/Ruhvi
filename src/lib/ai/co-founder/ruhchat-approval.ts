@@ -3,13 +3,16 @@ import 'server-only';
 import { getServiceClient } from '@/lib/supabase/service';
 import { getUserScopes } from '@/lib/auth/rbac';
 import { reviewApproval } from './approvals';
-import { executeApprovedBusinessAction } from './action-engine';
+import {
+  executeApprovedBusinessAction,
+  rollbackApprovedBusinessAction,
+} from './action-engine';
 import {
   APPROVAL_MARKER_REGEX,
   getOrCreateCoFounderProposalsConversation,
 } from './autonomous-council';
 
-export type ApprovalReplyDecision = 'approved' | 'rejected';
+export type ApprovalReplyDecision = 'approved' | 'rejected' | 'rollback';
 
 const YES_PATTERNS =
   /^(yes|yep|yeah|ok|okay|approve|approved|confirm|confirmed|live|go\s+ahead|do\s+it|হ্যাঁ|হ্যা|হাঁ|ha|haan|haa|hm|হুম|করো|করে\s*দাও|লাইভ\s*করো|লাইভ\s*করে\s*দাও|ঠিক\s*আছে)[.!?\s🙏👍✅]*$/i;
@@ -17,8 +20,11 @@ const YES_PATTERNS =
 const NO_PATTERNS =
   /^(no|nope|nah|cancel|cancelled|reject|rejected|decline|declined|stop|abort|না|নাহ|bad\s*dao|বাদ\s*দাও|ক্যানসেল|ক্যান্সেল|বাতিল|করো\s*না|করবে\s*না|দরকার\s*নেই)[.!?\s❌👎]*$/i;
 
+const ROLLBACK_PATTERNS =
+  /^(rollback|revert|undo|রোলব্যাক|আগের\s*অবস্থায়\s*ফেরত|ফেরত\s*নাও|আনডু)[.!?\s↩️🔄]*$/i;
+
 /**
- * Parses explicit Founder Yes / No text replies inside RuhChat into an approval decision.
+ * Parses explicit Founder Yes / No / Rollback text replies inside RuhChat.
  */
 export function parseApprovalReplyDecision(
   text?: string | null
@@ -26,6 +32,7 @@ export function parseApprovalReplyDecision(
   if (!text) return null;
   const normalized = text.trim();
   if (!normalized || normalized.length > 80) return null;
+  if (ROLLBACK_PATTERNS.test(normalized)) return 'rollback';
   if (YES_PATTERNS.test(normalized)) return 'approved';
   if (NO_PATTERNS.test(normalized)) return 'rejected';
   return null;
@@ -105,6 +112,42 @@ export async function processRuhChatApprovalDecision(
       approvalId: input.approvalId,
       message: 'Approval request not found.',
       error: 'Approval request not found',
+    };
+  }
+
+  if (input.decision === 'rollback') {
+    const rbRes = await rollbackApprovedBusinessAction({
+      approvalId: input.approvalId,
+      userId: input.reviewerId,
+      reason: input.reason,
+    });
+    if (rbRes.success) {
+      const rbMsg = `↩️ **লাইভ পরিবর্তন রোলব্যাক করা হয়েছে!** (\`${approvalRow.action_type}\`)\n${rbRes.summary}`;
+      await postRuhChatDecisionMessage({
+        conversationId: input.conversationId,
+        replyToMessageId: input.replyToMessageId,
+        text: rbMsg,
+      });
+      return {
+        success: true,
+        approvalId: input.approvalId,
+        status: 'revoked',
+        message: rbMsg,
+        execution: rbRes,
+      };
+    }
+    const rbFailMsg = `⚠️ **রোলব্যাক করা যায়নি:** ${rbRes.error || rbRes.summary}`;
+    await postRuhChatDecisionMessage({
+      conversationId: input.conversationId,
+      replyToMessageId: input.replyToMessageId,
+      text: rbFailMsg,
+    });
+    return {
+      success: false,
+      approvalId: input.approvalId,
+      status: approvalRow.status,
+      message: rbFailMsg,
+      error: rbRes.error || rbRes.summary,
     };
   }
 

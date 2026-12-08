@@ -17,6 +17,7 @@ import { assertSafeOutboundUrl } from '@/lib/security/ssrf';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 interface DepartmentConfig {
   workerName: string;

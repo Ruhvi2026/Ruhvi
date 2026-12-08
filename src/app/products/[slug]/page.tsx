@@ -63,18 +63,47 @@ export async function generateMetadata({
   }
 
   const mainImage = product.images?.[0]?.url || '';
+  const seoMeta =
+    (product as any).seo_metadata &&
+    typeof (product as any).seo_metadata === 'object'
+      ? ((product as any).seo_metadata as Record<string, any>)
+      : null;
+
+  const metaTitle =
+    (seoMeta &&
+      typeof seoMeta.meta_title === 'string' &&
+      seoMeta.meta_title.trim()) ||
+    `${product.name} — Buy Online`;
+
   const description =
+    (seoMeta &&
+      typeof seoMeta.meta_description === 'string' &&
+      seoMeta.meta_description.trim()) ||
     product.description ||
     `Buy ${product.name} at Ruhvi. Premium gold-plated & diamond-set fine jewellery with a 6-month color guarantee and fast shipping across India.`;
 
+  const seoKeywords =
+    seoMeta &&
+    Array.isArray(seoMeta.seo_keywords) &&
+    seoMeta.seo_keywords.length > 0
+      ? seoMeta.seo_keywords.filter((k: unknown) => typeof k === 'string')
+      : undefined;
+
+  const socialTitle =
+    (seoMeta &&
+      typeof seoMeta.meta_title === 'string' &&
+      seoMeta.meta_title.trim()) ||
+    `${product.name} | Ruhvi Fine Jewellery`;
+
   return {
-    title: `${product.name} — Buy Online`,
+    title: metaTitle,
     description,
+    ...(seoKeywords ? { keywords: seoKeywords } : {}),
     alternates: {
       canonical: `/products/${product.slug || product.id}`,
     },
     openGraph: {
-      title: `${product.name} | Ruhvi Fine Jewellery`,
+      title: socialTitle,
       description,
       url: `https://ruhvi.in/products/${product.slug || product.id}`,
       images: [
@@ -86,7 +115,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: 'summary_large_image',
-      title: `${product.name} | Ruhvi Fine Jewellery`,
+      title: socialTitle,
       description,
       images: [mainImage],
     },

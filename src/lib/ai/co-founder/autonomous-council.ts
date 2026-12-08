@@ -569,19 +569,58 @@ export async function runAutonomousCouncil(
   const goal = input.goal.trim();
   const domain = input.domain || 'BUSINESS';
 
-  // 1. Gather Ruhvi internal AI Worker analysis
+  // 1. Gather Ruhvi internal AI Worker analysis + compact store context
+  const supabase = getServiceClient();
   let workersConsulted: string[] = [];
   let workersSummary = 'No specialist workers completed.';
-  try {
-    const workerPlan = await executeMultiWorkerPlan(goal, {
-      timeframe: input.timeframe || '30d',
-    });
+  let liveContextNote = '';
+
+  const [workerPlanRes, topProductsRes, pendingApprovalsRes] =
+    await Promise.allSettled([
+      executeMultiWorkerPlan(goal, {
+        timeframe: input.timeframe || '30d',
+      }),
+      supabase
+        .from('products')
+        .select('id, name, slug, price, stock_quantity, seo_metadata')
+        .neq('status', 'hidden')
+        .order('created_at', { ascending: false })
+        .limit(6),
+      supabase
+        .from('co_founder_approvals')
+        .select('id, action_type, scope_description, status')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+        .limit(5),
+    ]);
+
+  if (workerPlanRes.status === 'fulfilled') {
+    const workerPlan = workerPlanRes.value;
     workersConsulted = Array.from(
       new Set((workerPlan.stepsExecuted || []).map((s) => s.workerId))
     );
     workersSummary = workerPlan.executiveSummary || workerPlan.summaryForVoice;
-  } catch (wErr: any) {
-    workersSummary = `Workers fallback note: ${wErr?.message || 'unavailable'}`;
+  } else {
+    workersSummary = `Workers fallback note: ${workerPlanRes.reason?.message || 'unavailable'}`;
+  }
+
+  const productSnapshot =
+    topProductsRes.status === 'fulfilled'
+      ? (topProductsRes.value.data || []).map((p: any) => ({
+          id: p.id,
+          slug: p.slug,
+          name: p.name,
+          price: p.price,
+          stock: p.stock_quantity,
+          hasSeoMeta: Boolean(p.seo_metadata?.meta_title),
+        }))
+      : [];
+  const pendingList =
+    pendingApprovalsRes.status === 'fulfilled'
+      ? pendingApprovalsRes.value.data || []
+      : [];
+  if (productSnapshot.length > 0 || pendingList.length > 0) {
+    liveContextNote = `\nLive Catalog Sample (use real slugs/IDs if recommending SEO edits): ${JSON.stringify(productSnapshot)}\nAlready Pending Approvals (do not duplicate): ${JSON.stringify(pendingList)}`;
   }
 
   // 2. Deliberate with OpenJarvis across the Cloudflare Tunnel bridge
@@ -593,17 +632,18 @@ export async function runAutonomousCouncil(
       `Founder/System Goal: "${goal}"`,
       `AI Workers Internal Findings (${workersConsulted.join(', ') || 'general'}):`,
       workersSummary.slice(0, 2200),
+      liveContextNote,
       '',
       `INSTRUCTIONS:`,
       `1. Cross-check or deepen the analysis (use your Ruhvi MCP tools or web_search if needed).`,
       `2. Critique weaknesses or suggest a better conversion/SEO/offer/banner approach.`,
-      `3. Reply with a concise joint recommendation in Bengali + English, AND if a concrete site action should be staged for Founder approval, include a small \`\`\`json block with {"actionType": "...", "scopeDescription": "...", "riskLevel": "low|medium|high", "actionPayload": {...}} using supported action types (update_homepage_banner, publish_blog_post, activate_promotion_offer, update_seo_metadata, publish_marketing_campaign, create_coupon, execute_action_plan).`,
+      `3. Reply with a concise joint recommendation in Bengali + English, AND if a concrete site action should be staged for Founder approval, include a small \`\`\`json block with {"actionType": "...", "scopeDescription": "...", "riskLevel": "low|medium|high", "actionPayload": {...}} using supported action types (update_homepage_banner, publish_blog_post, activate_promotion_offer [include coupon_code if checkout coupon should activate], update_seo_metadata, publish_marketing_campaign, create_coupon, execute_action_plan).`,
     ].join('\n');
 
     const ojRes = await chatWithOpenJarvis({
       messages: [{ role: 'user', content: ojPrompt }],
       agent: 'orchestrator',
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.5-flash-lite',
       maxTokens: 1200,
     });
     openJarvisResponse = ojRes.content;

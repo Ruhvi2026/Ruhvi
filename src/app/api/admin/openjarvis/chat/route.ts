@@ -11,6 +11,7 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 /**
  * Ruhvi-authenticated server-to-server proxy to the Founder's OpenJarvis node.

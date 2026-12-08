@@ -15,6 +15,7 @@ export const runtime = 'nodejs';
 
 // Disable static caching — MCP is always dynamic
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 // ---------------------------------------------------------------------------
 // Shared security headers applied to every MCP response
