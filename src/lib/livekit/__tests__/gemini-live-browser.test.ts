@@ -79,6 +79,7 @@ describe('GeminiLiveBrowserClient & Audio Helpers', () => {
         }
       }
 
+      let capturedProcessor: any = null;
       (global as any).WebSocket = MockWebSocket;
       (global as any).window = {
         AudioContext: class MockAudioContext {
@@ -92,11 +93,14 @@ describe('GeminiLiveBrowserClient & Audio Helpers', () => {
             connect: jest.fn(),
             disconnect: jest.fn(),
           }));
-          createScriptProcessor = jest.fn(() => ({
-            connect: jest.fn(),
-            disconnect: jest.fn(),
-            onaudioprocess: null,
-          }));
+          createScriptProcessor = jest.fn(() => {
+            capturedProcessor = {
+              connect: jest.fn(),
+              disconnect: jest.fn(),
+              onaudioprocess: null,
+            };
+            return capturedProcessor;
+          });
           createGain = jest.fn(() => ({
             gain: { value: 1 },
             connect: jest.fn(),
@@ -153,12 +157,12 @@ describe('GeminiLiveBrowserClient & Audio Helpers', () => {
       expect(createdSocket.sent.length).toBeGreaterThanOrEqual(1);
 
       // Simulate user partial transcript -> tool call -> assistant output -> turnComplete
-      await createdSocket.onmessage({
+      await createdSocket.onmessage?.({
         data: JSON.stringify({
           serverContent: { inputTranscription: { text: 'আজকের সেল কত?' } },
         }),
       });
-      await createdSocket.onmessage({
+      await createdSocket.onmessage?.({
         data: JSON.stringify({
           toolCall: {
             functionCalls: [
@@ -176,7 +180,7 @@ describe('GeminiLiveBrowserClient & Audio Helpers', () => {
       );
       expect(sentToolResp).toContain('50000');
 
-      await createdSocket.onmessage({
+      await createdSocket.onmessage?.({
         data: JSON.stringify({
           serverContent: {
             outputTranscription: { text: 'আজকের সেল ৫০,০০০ টাকা।' },
@@ -193,6 +197,16 @@ describe('GeminiLiveBrowserClient & Audio Helpers', () => {
         { text: 'আজকের সেল ৫০,০০০ টাকা।', isFinal: false },
         { text: 'আজকের সেল ৫০,০০০ টাকা।', isFinal: true },
       ]);
+
+      // Verify audio frame uses realtimeInput.audio (not deprecated mediaChunks)
+      capturedProcessor.onaudioprocess({
+        inputBuffer: { getChannelData: () => new Float32Array(320).fill(0.1) },
+      });
+      const audioFrame = createdSocket.sent.find((s: string) =>
+        s.includes('"realtimeInput"')
+      );
+      expect(audioFrame).toContain('"audio"');
+      expect(audioFrame).not.toContain('mediaChunks');
 
       client.bargeIn();
       client.disconnect();

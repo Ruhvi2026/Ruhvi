@@ -31,6 +31,8 @@ export interface GeminiLiveBrowserConfig {
   systemPrompt?: string;
   tools?: Array<{ functionDeclarations: unknown[] }>;
   micStream: MediaStream;
+  captureCtx?: AudioContext;
+  playbackCtx?: AudioContext;
   onToolCall?: (
     calls: GeminiLiveFunctionCall[]
   ) => Promise<GeminiLiveFunctionResponse[]>;
@@ -161,6 +163,8 @@ export class GeminiLiveBrowserClient {
 
   constructor(config: GeminiLiveBrowserConfig) {
     this.config = config;
+    if (config.captureCtx) this.captureCtx = config.captureCtx;
+    if (config.playbackCtx) this.playbackCtx = config.playbackCtx;
   }
 
   async connect(): Promise<void> {
@@ -306,16 +310,18 @@ export class GeminiLiveBrowserClient {
       throw new Error('Web Audio API is not supported in this browser');
     }
 
-    let ctx: AudioContext;
-    try {
-      ctx = new AudioCtx({ sampleRate: INPUT_SAMPLE_RATE });
-    } catch {
-      ctx = new AudioCtx();
+    let ctx = this.captureCtx;
+    if (!ctx || ctx.state === 'closed') {
+      try {
+        ctx = new AudioCtx({ sampleRate: INPUT_SAMPLE_RATE });
+      } catch {
+        ctx = new AudioCtx();
+      }
+      this.captureCtx = ctx;
     }
     if (ctx.state === 'suspended') {
       await ctx.resume().catch(() => {});
     }
-    this.captureCtx = ctx;
 
     const source = ctx.createMediaStreamSource(this.config.micStream);
     this.micSource = source;
@@ -336,12 +342,10 @@ export class GeminiLiveBrowserClient {
       const base64Pcm = float32ToInt16PcmBase64(samples);
       this.sendJson({
         realtimeInput: {
-          mediaChunks: [
-            {
-              mimeType: `audio/pcm;rate=${INPUT_SAMPLE_RATE}`,
-              data: base64Pcm,
-            },
-          ],
+          audio: {
+            mimeType: `audio/pcm;rate=${INPUT_SAMPLE_RATE}`,
+            data: base64Pcm,
+          },
         },
       });
     };

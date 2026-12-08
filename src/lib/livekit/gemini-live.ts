@@ -157,12 +157,10 @@ export class GeminiLiveSession {
     if (!this.isConnected) return;
     const msg = {
       realtimeInput: {
-        mediaChunks: [
-          {
-            mimeType,
-            data: base64Pcm,
-          },
-        ],
+        audio: {
+          mimeType,
+          data: base64Pcm,
+        },
       },
     };
     this.sendJson(msg);

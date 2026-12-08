@@ -625,6 +625,32 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
       setErrorMessage('');
       setInterimTranscript('');
 
+      // Pre-unlock AudioContexts synchronously inside the user tap gesture (required by mobile Safari/Chrome)
+      let preCaptureCtx: AudioContext | undefined;
+      let prePlaybackCtx: AudioContext | undefined;
+      if (typeof window !== 'undefined') {
+        const AudioCtx =
+          window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          try {
+            preCaptureCtx = new AudioCtx({ sampleRate: 16000 });
+          } catch {
+            try {
+              preCaptureCtx = new AudioCtx();
+            } catch {}
+          }
+          try {
+            prePlaybackCtx = new AudioCtx({ sampleRate: 24000 });
+          } catch {
+            try {
+              prePlaybackCtx = new AudioCtx();
+            } catch {}
+          }
+          preCaptureCtx?.resume?.().catch(() => {});
+          prePlaybackCtx?.resume?.().catch(() => {});
+        }
+      }
+
       // 1. Acquire microphone stream directly with permission error categorization
       let micStream: MediaStream;
       try {
@@ -743,6 +769,8 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
           systemPrompt: liveSession.systemPrompt,
           tools: liveSession.tools,
           micStream,
+          captureCtx: preCaptureCtx,
+          playbackCtx: prePlaybackCtx,
           onToolCall: executeLiveTools,
           onStateChange: (nextState) => {
             if (nextState === 'closed') return;
@@ -778,8 +806,15 @@ export function useLiveKitVoice(options: UseLiveKitVoiceOptions = {}) {
           onError: (err) => {
             console.warn('[GeminiLive] Runtime warning:', err.message);
           },
-          onClose: () => {
+          onClose: (reason) => {
+            const wasActive = geminiLiveRef.current !== null;
             geminiLiveRef.current = null;
+            if (wasActive) {
+              setErrorMessage(
+                reason || 'Gemini Live connection closed unexpectedly'
+              );
+              setState('error');
+            }
           },
         });
 
