@@ -266,6 +266,7 @@ export const TOOL_PERMISSION_MAP: Record<
   research_topic: { module: 'mcp_tools', action: 'read' },
   get_research_provider_health: { module: 'mcp_tools', action: 'read' },
   search_public_discussions: { module: 'mcp_tools', action: 'read' },
+  delegate_to_openjarvis: { module: 'mcp_tools', action: 'read' },
 
   // Specialist AI Worker Capability Contracts (Phase 7)
   // Products, Catalog & Merchandising

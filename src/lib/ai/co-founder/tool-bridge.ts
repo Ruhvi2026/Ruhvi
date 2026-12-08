@@ -2286,6 +2286,41 @@ async function executeCoFounderToolInternal(
         };
       }
 
+      case 'delegate_to_openjarvis': {
+        const task = typeof args.task === 'string' ? args.task.trim() : '';
+        if (!task) {
+          throw new Error('task is required for delegate_to_openjarvis');
+        }
+        const agent =
+          typeof args.agent === 'string' && args.agent.trim()
+            ? args.agent.trim()
+            : 'orchestrator';
+
+        const { chatWithOpenJarvis } = await import('@/lib/openjarvis/client');
+        const ojResp = await chatWithOpenJarvis({
+          messages: [{ role: 'user', content: task }],
+          agent,
+          model: 'gemini-3.5-flash',
+        });
+
+        const conciseVoice =
+          ojResp.content.length > 260
+            ? `${ojResp.content.slice(0, 260)}...`
+            : ojResp.content;
+
+        return {
+          toolName,
+          success: true,
+          data: {
+            agent,
+            model: ojResp.model,
+            response: ojResp.content,
+            usage: ojResp.usage,
+          },
+          summaryForVoice: `OpenJarvis (${agent}) replied: ${conciseVoice}`,
+        };
+      }
+
       default:
         return {
           toolName,

@@ -305,6 +305,11 @@ const NAV_GROUPS: NavGroup[] = [
         href: '/admin/ai',
         icon: Wand2,
       },
+      {
+        label: 'OpenJarvis Console',
+        href: '/admin/jarvis',
+        icon: Sparkles,
+      },
     ],
   },
   {

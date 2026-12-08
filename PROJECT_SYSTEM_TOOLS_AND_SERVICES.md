@@ -82,6 +82,7 @@
 | Subdomain | Target / Connection | Purpose / Role |
 | :--- | :--- | :--- |
 | **`ai.ruhvi.in`** | Cloudflare Argo Tunnel (`66370576...cfargotunnel.com`) | Secure Cloudflare tunnel routing external API requests to internal AI model microservices/endpoints. |
+| **`jarvis.ruhvi.in`** | Cloudflare Argo Tunnel (`66370576...cfargotunnel.com`) + Access (`OpenJarvis`) | Local OpenJarvis AI server (`127.0.0.1:8000`) protected by Cloudflare Zero Trust Access (`Ruhvi Co-Founder Service Auth` + Founder Browser Access) and OpenJarvis Bearer auth. |
 | **`n8n.ruhvi.in`** | Cloudflare Argo Tunnel (`66370576...cfargotunnel.com`) | Cloudflare tunnel routing webhooks to the self-hosted n8n workflow engine (e.g., automated blog generation). |
 | **`cofounder-data.ruhvi.in`** | Cloudflare Access (`cofounder-data`) + Worker Domain | Dedicated Co-Founder Data API origin protected by Cloudflare Access Service Token authentication, routing to `ruhvi-cofounder-data-api` Worker, D1 and R2. |
 

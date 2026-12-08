@@ -1710,4 +1710,25 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
       },
     },
   },
+  {
+    name: 'delegate_to_openjarvis',
+    description:
+      "Delegate a task, deep research query, or local personal-agent workflow to the Founder's OpenJarvis node running on their laptop via the authenticated Cloudflare Tunnel bridge.",
+    parameters: {
+      type: 'OBJECT',
+      required: ['task'],
+      properties: {
+        task: {
+          type: 'STRING',
+          description:
+            'Clear task or prompt for OpenJarvis to execute (e.g. research summary, local reasoning, structured analysis)',
+        },
+        agent: {
+          type: 'STRING',
+          description:
+            'Optional OpenJarvis agent mode: "orchestrator" (default), "deep_research", "native_react", or "simple"',
+        },
+      },
+    },
+  },
 ];
