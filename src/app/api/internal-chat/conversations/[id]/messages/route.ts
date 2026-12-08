@@ -364,7 +364,90 @@ export async function POST(
       console.error('[Chat POST /messages] Push dispatch error:', pushErr);
     }
 
-    return NextResponse.json({ message }, { status: 201 });
+    // Intercept Founder Yes/No replies for AI Co-Founder & OpenJarvis proposals
+    let approvalOutcome: any = null;
+    if (
+      message_type === 'text' &&
+      text_content &&
+      ['super_admin', 'admin', 'founder'].includes(
+        String(staffUser.role || '').toLowerCase()
+      )
+    ) {
+      try {
+        const {
+          parseApprovalReplyDecision,
+          extractApprovalIdFromText,
+          processRuhChatApprovalDecision,
+        } = await import('@/lib/ai/co-founder/ruhchat-approval');
+        const { COFOUNDER_PROPOSALS_GROUP_NAME } =
+          await import('@/lib/ai/co-founder/autonomous-council');
+
+        const decision = parseApprovalReplyDecision(text_content);
+        if (decision) {
+          let targetApprovalId: string | null = null;
+          let targetProposalMessageId: string | null = null;
+
+          if (reply_to_id) {
+            const { data: repliedMsg } = await supabase
+              .from('chat_messages')
+              .select('id, text_content')
+              .eq('id', reply_to_id)
+              .eq('conversation_id', conversationId)
+              .maybeSingle();
+            targetApprovalId = extractApprovalIdFromText(
+              repliedMsg?.text_content
+            );
+            if (targetApprovalId)
+              targetProposalMessageId = repliedMsg?.id || null;
+          } else {
+            const { data: convMeta } = await supabase
+              .from('chat_conversations')
+              .select('group_name')
+              .eq('id', conversationId)
+              .maybeSingle();
+
+            if (convMeta?.group_name === COFOUNDER_PROPOSALS_GROUP_NAME) {
+              const { data: recentMsgs } = await supabase
+                .from('chat_messages')
+                .select('id, text_content')
+                .eq('conversation_id', conversationId)
+                .ilike('text_content', '%[APPROVAL_ID:%')
+                .order('created_at', { ascending: false })
+                .limit(1);
+              if (recentMsgs?.[0]) {
+                targetApprovalId = extractApprovalIdFromText(
+                  recentMsgs[0].text_content
+                );
+                if (targetApprovalId)
+                  targetProposalMessageId = recentMsgs[0].id;
+              }
+            }
+          }
+
+          if (targetApprovalId) {
+            approvalOutcome = await processRuhChatApprovalDecision({
+              approvalId: targetApprovalId,
+              decision,
+              reviewerId: staffUser.id,
+              reviewerRole: staffUser.role,
+              conversationId,
+              replyToMessageId: targetProposalMessageId || message.id,
+              reason: text_content.trim(),
+            });
+          }
+        }
+      } catch (appErr) {
+        console.warn(
+          '[Chat POST /messages] Approval reply handler skipped:',
+          appErr
+        );
+      }
+    }
+
+    return NextResponse.json(
+      approvalOutcome ? { message, approvalOutcome } : { message },
+      { status: 201 }
+    );
   } catch (err: any) {
     console.error('[Chat POST /messages]', err);
     return NextResponse.json(

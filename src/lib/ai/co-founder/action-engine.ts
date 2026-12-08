@@ -116,6 +116,13 @@ async function executeApprovedBusinessActionInternal(
     'refund_order',
     'send_whatsapp_message',
     'send_push_notification',
+    'publish_product',
+    'update_homepage_banner',
+    'update_website_banners',
+    'publish_blog_post',
+    'activate_promotion_offer',
+    'update_seo_metadata',
+    'publish_marketing_campaign',
   ].includes(request.actionType);
 
   let approvalRecord: any = null;
@@ -681,6 +688,447 @@ async function executeApprovedBusinessActionInternal(
         };
       }
 
+      // ── Homepage / Announcement Banner Live Update ──────────────────────
+      case 'update_homepage_banner':
+      case 'update_website_banners': {
+        const affectedEntities: { type: string; id: string }[] = [];
+        const updatedSections: string[] = [];
+
+        const announcementFields = [
+          'banner_enabled',
+          'banner_text',
+          'banner_color',
+          'banner_link',
+        ] as const;
+        const announcementPatch: Record<string, any> = {};
+        for (const key of announcementFields) {
+          if (effectivePayload[key] !== undefined) {
+            announcementPatch[key] = effectivePayload[key];
+          }
+        }
+
+        if (Object.keys(announcementPatch).length > 0) {
+          const { error: storeErr } = await supabase
+            .from('store_settings')
+            .update({
+              ...announcementPatch,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', 'global');
+          if (storeErr) throw storeErr;
+          affectedEntities.push({ type: 'store_settings', id: 'global' });
+          updatedSections.push('announcement_bar');
+        }
+
+        const homepageFields = [
+          'hero_title',
+          'hero_image_url',
+          'hero_cta1_text',
+          'hero_cta1_link',
+          'hero_cta2_text',
+          'hero_cta2_link',
+          'lifestyle_title',
+          'lifestyle_text',
+          'lifestyle_image_url',
+          'lifestyle_cta_text',
+          'lifestyle_cta_link',
+          'why_ruhvi_title',
+          'why_ruhvi_text',
+          'why_ruhvi_cta_text',
+          'why_ruhvi_cta_link',
+        ] as const;
+        const homepagePatch: Record<string, any> = {};
+        for (const key of homepageFields) {
+          if (effectivePayload[key] !== undefined) {
+            homepagePatch[key] = effectivePayload[key];
+          }
+        }
+
+        if (Object.keys(homepagePatch).length > 0) {
+          const { data: currentRow } = await supabase
+            .from('settings')
+            .select('value')
+            .eq('key', 'homepage')
+            .maybeSingle();
+          const merged = {
+            ...(currentRow?.value && typeof currentRow.value === 'object'
+              ? currentRow.value
+              : {}),
+            ...homepagePatch,
+          };
+          const { error: hpErr } = await supabase.from('settings').upsert(
+            {
+              key: 'homepage',
+              value: merged,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'key' }
+          );
+          if (hpErr) throw hpErr;
+          affectedEntities.push({ type: 'settings', id: 'homepage' });
+          updatedSections.push('homepage_hero');
+        }
+
+        try {
+          const { revalidatePath, revalidateTag } = await import('next/cache');
+          const { cacheDelete } = await import('@/lib/redis');
+          revalidateTag('settings');
+          revalidatePath('/');
+          await cacheDelete('storefront:settings');
+        } catch {
+          // Safe in non-Next test contexts
+        }
+
+        await finalizeApprovedAction(
+          supabase,
+          approvalRecord,
+          actionId,
+          { updatedSections, announcementPatch, homepagePatch },
+          'co_founder_execute_banner_update',
+          'website_management',
+          'homepage'
+        );
+
+        return {
+          actionId,
+          actionType: request.actionType,
+          status: 'completed',
+          success: true,
+          affectedEntities,
+          resultData: { updatedSections },
+          voiceSummary: `Live storefront banner settings updated (${updatedSections.join(', ')}).`,
+          timestamp,
+        };
+      }
+
+      // ── Publish Blog Post (SEO / Editorial) ─────────────────────────────
+      case 'publish_blog_post': {
+        const nowIso = new Date().toISOString();
+        let targetId = effectivePayload.blog_id as string | undefined;
+        const slug = effectivePayload.slug as string | undefined;
+
+        if (!targetId && slug) {
+          const { data: existing } = await supabase
+            .from('blog_posts')
+            .select('id, slug')
+            .eq('slug', slug)
+            .maybeSingle();
+          targetId = existing?.id;
+        }
+
+        let publishedPost: any;
+        if (targetId) {
+          const updatePatch: Record<string, any> = {
+            status: 'published',
+            is_published: true,
+            published_at: nowIso,
+            updated_at: nowIso,
+          };
+          for (const optKey of [
+            'title',
+            'excerpt',
+            'content',
+            'meta_title',
+            'meta_description',
+            'h1_tag',
+            'seo_keywords',
+            'cover_image',
+            'cover_image_alt',
+          ]) {
+            if (effectivePayload[optKey] !== undefined) {
+              updatePatch[optKey] = effectivePayload[optKey];
+            }
+          }
+          const { data, error } = await supabase
+            .from('blog_posts')
+            .update(updatePatch)
+            .eq('id', targetId)
+            .select('id, title, slug, status')
+            .single();
+          if (error) throw error;
+          publishedPost = data;
+        } else {
+          const finalSlug =
+            slug ||
+            String(effectivePayload.title || 'ruhvi-story')
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-|-$/g, '') + `-${Date.now().toString().slice(-4)}`;
+          const { data, error } = await supabase
+            .from('blog_posts')
+            .insert({
+              title: effectivePayload.title,
+              slug: finalSlug,
+              content: effectivePayload.content,
+              excerpt: effectivePayload.excerpt || null,
+              meta_title: effectivePayload.meta_title || null,
+              meta_description: effectivePayload.meta_description || null,
+              h1_tag: effectivePayload.h1_tag || null,
+              seo_keywords: Array.isArray(effectivePayload.seo_keywords)
+                ? effectivePayload.seo_keywords
+                : [],
+              category: effectivePayload.category || 'Jewellery Guide',
+              tags: Array.isArray(effectivePayload.tags)
+                ? effectivePayload.tags
+                : [],
+              status: 'published',
+              is_published: true,
+              published_at: nowIso,
+            })
+            .select('id, title, slug, status')
+            .single();
+          if (error) throw error;
+          publishedPost = data;
+        }
+
+        try {
+          const { revalidatePath } = await import('next/cache');
+          revalidatePath('/blog');
+          if (publishedPost?.slug) {
+            revalidatePath(`/blog/${publishedPost.slug}`);
+          }
+        } catch {
+          // Safe in non-Next test contexts
+        }
+
+        const affectedEntities = [{ type: 'blog_post', id: publishedPost.id }];
+        await finalizeApprovedAction(
+          supabase,
+          approvalRecord,
+          actionId,
+          { post: publishedPost },
+          'co_founder_execute_publish_blog',
+          'blog',
+          publishedPost.id
+        );
+
+        return {
+          actionId,
+          actionType: request.actionType,
+          status: 'completed',
+          success: true,
+          affectedEntities,
+          resultData: publishedPost,
+          voiceSummary: `Blog post "${publishedPost.title}" is now published live on ruhvi.in.`,
+          timestamp,
+        };
+      }
+
+      // ── Activate Promotion / Offer ──────────────────────────────────────
+      case 'activate_promotion_offer': {
+        let promo: any;
+        if (effectivePayload.promotion_id) {
+          const { data, error } = await supabase
+            .from('promotions')
+            .update({
+              active: true,
+              ...(effectivePayload.start_date
+                ? { start_date: effectivePayload.start_date }
+                : {}),
+              ...(effectivePayload.end_date
+                ? { end_date: effectivePayload.end_date }
+                : {}),
+            })
+            .eq('id', effectivePayload.promotion_id)
+            .select('*')
+            .single();
+          if (error) throw error;
+          promo = data;
+        } else {
+          const { data, error } = await supabase
+            .from('promotions')
+            .insert({
+              name: effectivePayload.name,
+              discount_type: effectivePayload.discount_type || 'percentage',
+              discount_value: Number(effectivePayload.discount_value),
+              start_date:
+                effectivePayload.start_date || new Date().toISOString(),
+              end_date: effectivePayload.end_date || null,
+              active: true,
+              applicable_to: effectivePayload.applicable_to || 'all',
+            })
+            .select('*')
+            .single();
+          if (error) throw error;
+          promo = data;
+        }
+
+        const affectedEntities = [{ type: 'promotion', id: promo.id }];
+        await finalizeApprovedAction(
+          supabase,
+          approvalRecord,
+          actionId,
+          { promotion: promo },
+          'co_founder_execute_activate_promotion',
+          'promotion',
+          promo.id
+        );
+
+        return {
+          actionId,
+          actionType: request.actionType,
+          status: 'completed',
+          success: true,
+          affectedEntities,
+          resultData: promo,
+          voiceSummary: `Promotion "${promo.name}" is now active and live.`,
+          timestamp,
+        };
+      }
+
+      // ── Update SEO Metadata (Product / Blog Post) ───────────────────────
+      case 'update_seo_metadata': {
+        const entityType = effectivePayload.entity_type as
+          'product' | 'blog_post';
+        const entityId = effectivePayload.entity_id as string | undefined;
+        const slug = effectivePayload.slug as string | undefined;
+        const nowIso = new Date().toISOString();
+        let updatedRecord: any;
+
+        if (entityType === 'product') {
+          let q = supabase
+            .from('products')
+            .select('id, slug, name, seo_metadata');
+          if (entityId) q = q.eq('id', entityId);
+          else q = q.eq('slug', slug as string);
+          const { data: prod, error: pErr } = await q.maybeSingle();
+          if (pErr || !prod)
+            throw new Error('Target product not found for SEO update.');
+
+          const nextSeo = {
+            ...(prod.seo_metadata && typeof prod.seo_metadata === 'object'
+              ? prod.seo_metadata
+              : {}),
+            ...(effectivePayload.meta_title
+              ? { meta_title: effectivePayload.meta_title }
+              : {}),
+            ...(effectivePayload.meta_description
+              ? { meta_description: effectivePayload.meta_description }
+              : {}),
+            ...(effectivePayload.seo_keywords
+              ? { seo_keywords: effectivePayload.seo_keywords }
+              : {}),
+            updated_at: nowIso,
+          };
+          const { data: updated, error: uErr } = await supabase
+            .from('products')
+            .update({ seo_metadata: nextSeo, updated_at: nowIso })
+            .eq('id', prod.id)
+            .select('id, name, slug, seo_metadata')
+            .single();
+          if (uErr) throw uErr;
+          updatedRecord = updated;
+          try {
+            const { revalidatePath } = await import('next/cache');
+            if (updated?.slug) revalidatePath(`/products/${updated.slug}`);
+          } catch {}
+        } else {
+          let q = supabase.from('blog_posts').select('id, slug, title');
+          if (entityId) q = q.eq('id', entityId);
+          else q = q.eq('slug', slug as string);
+          const { data: post, error: bErr } = await q.maybeSingle();
+          if (bErr || !post)
+            throw new Error('Target blog post not found for SEO update.');
+
+          const patch: Record<string, any> = { updated_at: nowIso };
+          for (const k of [
+            'meta_title',
+            'meta_description',
+            'h1_tag',
+            'seo_keywords',
+          ]) {
+            if (effectivePayload[k] !== undefined)
+              patch[k] = effectivePayload[k];
+          }
+          const { data: updated, error: uErr } = await supabase
+            .from('blog_posts')
+            .update(patch)
+            .eq('id', post.id)
+            .select('id, title, slug, meta_title, meta_description')
+            .single();
+          if (uErr) throw uErr;
+          updatedRecord = updated;
+          try {
+            const { revalidatePath } = await import('next/cache');
+            if (updated?.slug) revalidatePath(`/blog/${updated.slug}`);
+          } catch {}
+        }
+
+        const affectedEntities = [{ type: entityType, id: updatedRecord.id }];
+        await finalizeApprovedAction(
+          supabase,
+          approvalRecord,
+          actionId,
+          { entityType, updatedRecord },
+          'co_founder_execute_seo_update',
+          entityType,
+          updatedRecord.id
+        );
+
+        return {
+          actionId,
+          actionType: request.actionType,
+          status: 'completed',
+          success: true,
+          affectedEntities,
+          resultData: updatedRecord,
+          voiceSummary: `Live SEO metadata updated for ${entityType} (${updatedRecord.slug || updatedRecord.id}).`,
+          timestamp,
+        };
+      }
+
+      // ── Publish Marketing Campaign ──────────────────────────────────────
+      case 'publish_marketing_campaign': {
+        const metaCampaignId =
+          effectivePayload.meta_campaign_id || effectivePayload.campaign_id;
+        let activationResult: any = null;
+
+        if (metaCampaignId) {
+          const { metaAdsService } =
+            await import('@/lib/ai/co-founder/workers/marketing/meta-ads-service');
+          activationResult = await metaAdsService.activateApprovedCampaign({
+            metaCampaignId,
+            approvalId: approvalRecord?.id || `app_${Date.now()}`,
+            approvedBy: request.userId,
+          });
+        } else {
+          activationResult = {
+            status: 'scheduled_for_launch',
+            campaign_name: effectivePayload.campaign_name,
+            channel: effectivePayload.channel || 'multi_channel',
+          };
+        }
+
+        const affectedEntities = [
+          {
+            type: 'marketing_campaign',
+            id: String(
+              metaCampaignId || effectivePayload.campaign_name || actionId
+            ),
+          },
+        ];
+        await finalizeApprovedAction(
+          supabase,
+          approvalRecord,
+          actionId,
+          { activationResult },
+          'co_founder_execute_publish_campaign',
+          'marketing_campaign',
+          String(metaCampaignId || effectivePayload.campaign_name || actionId)
+        );
+
+        return {
+          actionId,
+          actionType: request.actionType,
+          status: 'completed',
+          success: true,
+          affectedEntities,
+          resultData: activationResult,
+          voiceSummary: `Marketing campaign "${effectivePayload.campaign_name || metaCampaignId}" has been approved and launched.`,
+          timestamp,
+        };
+      }
+
       default:
         throw new Error(
           `Action type '${request.actionType}' is not supported by the Business Action Layer.`
@@ -767,4 +1215,39 @@ export async function executeApprovedBusinessAction(
   }
 
   return result;
+}
+
+async function finalizeApprovedAction(
+  supabase: ReturnType<typeof getServiceClient>,
+  approvalRecord: any,
+  actionId: string,
+  executionDetails: Record<string, any>,
+  auditAction: string,
+  entityType: string,
+  entityId: string
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  if (approvalRecord) {
+    await supabase
+      .from('co_founder_approvals')
+      .update({
+        status: 'executed',
+        execution_result: {
+          status: 'completed',
+          ...executionDetails,
+          actionId,
+          completedAt: nowIso,
+        },
+        updated_at: nowIso,
+      })
+      .eq('id', approvalRecord.id);
+  }
+
+  await logAuditEvent({
+    portal: 'admin',
+    action: auditAction,
+    entityType,
+    entityId,
+    changes: executionDetails,
+  }).catch(() => {});
 }

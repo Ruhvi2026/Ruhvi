@@ -2321,6 +2321,109 @@ async function executeCoFounderToolInternal(
         };
       }
 
+      case 'list_openjarvis_mcp_tools': {
+        const { listOpenJarvisMcpTools } =
+          await import('@/lib/openjarvis/mcp-client');
+        const tools = await listOpenJarvisMcpTools();
+        return {
+          toolName,
+          success: true,
+          data: { count: tools.length, tools },
+          summaryForVoice: `OpenJarvis MCP exposes ${tools.length} tools: ${tools
+            .slice(0, 6)
+            .map((t) => t.name)
+            .join(', ')}.`,
+        };
+      }
+
+      case 'call_openjarvis_mcp_tool': {
+        const targetTool =
+          typeof args.tool_name === 'string' ? args.tool_name.trim() : '';
+        if (!targetTool) {
+          throw new Error('tool_name is required for call_openjarvis_mcp_tool');
+        }
+        const toolArgs =
+          args.tool_args && typeof args.tool_args === 'object'
+            ? args.tool_args
+            : {};
+        const { callOpenJarvisMcpTool } =
+          await import('@/lib/openjarvis/mcp-client');
+        const res = await callOpenJarvisMcpTool(targetTool, toolArgs);
+        return {
+          toolName,
+          success: res.success,
+          data: res.parsed ?? res.contentText,
+          error: res.error,
+          summaryForVoice: res.success
+            ? `OpenJarvis MCP tool ${targetTool} succeeded.`
+            : `OpenJarvis MCP tool ${targetTool} failed: ${res.error}`,
+        };
+      }
+
+      case 'run_autonomous_council': {
+        const goal = typeof args.goal === 'string' ? args.goal.trim() : '';
+        if (!goal) {
+          throw new Error('goal is required for run_autonomous_council');
+        }
+        const { runAutonomousCouncil } = await import('./autonomous-council');
+        const councilRes = await runAutonomousCouncil({
+          goal,
+          domain: args.domain || 'BUSINESS',
+          timeframe: args.timeframe,
+          autoStageProposal: Boolean(args.auto_stage_proposal),
+          requestedBy: callerContext?.userId,
+        });
+        return {
+          toolName,
+          success: councilRes.success,
+          data: councilRes,
+          summaryForVoice: councilRes.approvalId
+            ? `Co-Founder, AI Workers & OpenJarvis reached consensus and sent approval notification (${councilRes.approvalId}) to RuhChat. ${councilRes.consensusSummary.slice(0, 180)}`
+            : councilRes.consensusSummary.slice(0, 260),
+        };
+      }
+
+      case 'propose_for_founder_approval': {
+        if (
+          !args.title ||
+          !args.summary ||
+          !args.action_type ||
+          !args.action_payload ||
+          !args.scope_description
+        ) {
+          throw new Error(
+            'title, summary, action_type, action_payload, and scope_description are required'
+          );
+        }
+        const { stageDraftAndProposeApproval } =
+          await import('./autonomous-council');
+        const res = await stageDraftAndProposeApproval({
+          title: String(args.title),
+          category: args.category || 'BUSINESS',
+          fact: args.worker_insights || String(args.summary),
+          interpretation: args.openjarvis_insights || String(args.summary),
+          recommendation: String(args.summary),
+          workerInsights: args.worker_insights,
+          openJarvisInsights: args.openjarvis_insights,
+          requestedBy: callerContext?.userId,
+          proposedAction: {
+            actionType: String(args.action_type),
+            actionPayload: args.action_payload,
+            scopeDescription: String(args.scope_description),
+            riskLevel: args.risk_level || 'medium',
+          },
+        });
+        return {
+          toolName,
+          success: res.success,
+          data: res,
+          error: res.error,
+          summaryForVoice: res.success
+            ? `Proposal staged and sent to RuhChat for Yes/No approval (${res.approvalId}).`
+            : `Failed to stage proposal: ${res.error}`,
+        };
+      }
+
       default:
         return {
           toolName,

@@ -30,6 +30,57 @@ export function MessageBubble({
 }) {
   const [showActions, setShowActions] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState<
+    'approved' | 'rejected' | null
+  >(null);
+  const [approvalResult, setApprovalResult] = useState<{
+    status: string;
+    message: string;
+  } | null>(null);
+
+  const approvalMatch =
+    typeof msg.text_content === 'string'
+      ? msg.text_content.match(/\[APPROVAL_ID:([0-9a-f-]{36})\]/i)
+      : null;
+  const approvalId = approvalMatch ? approvalMatch[1] : null;
+  const displayText =
+    typeof msg.text_content === 'string'
+      ? msg.text_content
+          .replace(/\s*\[APPROVAL_ID:[0-9a-f-]{36}\]\s*/gi, '')
+          .trimEnd()
+      : msg.text_content;
+
+  const handleApprovalClick = async (decision: 'approved' | 'rejected') => {
+    if (!approvalId || approvalBusy || approvalResult) return;
+    setApprovalBusy(decision);
+    try {
+      const res = await fetch('/api/internal-chat/approvals/respond', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          approvalId,
+          decision,
+          conversationId: msg.conversation_id,
+          messageId: msg.id,
+        }),
+      });
+      const data = await res.json();
+      setApprovalResult({
+        status:
+          data?.status || (decision === 'approved' ? 'executed' : 'rejected'),
+        message:
+          data?.message ||
+          (res.ok ? 'Processed' : data?.error || 'Failed to process decision'),
+      });
+    } catch {
+      setApprovalResult({
+        status: 'error',
+        message: 'Network error while submitting decision.',
+      });
+    } finally {
+      setApprovalBusy(null);
+    }
+  };
 
   if (msg.message_type === 'system') {
     return (
@@ -124,16 +175,60 @@ export function MessageBubble({
                   </div>
                 )}
               {/* Text content with clickable links (hide generic 'Voice Note' placeholder) */}
-              {msg.text_content &&
+              {displayText &&
                 !(
                   msg.message_type === 'voice_note' &&
-                  msg.text_content === 'Voice Note'
+                  displayText === 'Voice Note'
                 ) && (
                   <AutoLinkText
-                    text={msg.text_content}
+                    text={displayText}
                     className="block whitespace-pre-wrap break-words text-sm leading-relaxed"
                   />
                 )}
+              {approvalId && isAdmin && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5">
+                  {approvalResult ? (
+                    <span
+                      className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium ${
+                        approvalResult.status === 'executed'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : approvalResult.status === 'rejected'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {approvalResult.status === 'executed'
+                        ? '✅ Approved & Live'
+                        : approvalResult.status === 'rejected'
+                          ? '❌ Cancelled'
+                          : approvalResult.message}
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={approvalBusy !== null}
+                        onClick={() => handleApprovalClick('approved')}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        {approvalBusy === 'approved'
+                          ? 'Processing...'
+                          : '✅ Yes (লাইভ করো)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={approvalBusy !== null}
+                        onClick={() => handleApprovalClick('rejected')}
+                        className="rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        {approvalBusy === 'rejected'
+                          ? 'Cancelling...'
+                          : '❌ No (ক্যান্সেল করো)'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {msg.attachments && msg.attachments.length > 0 && (
                 <div className="space-y-1.5">
                   {msg.attachments.map((att) => (

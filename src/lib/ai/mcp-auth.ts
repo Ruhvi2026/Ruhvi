@@ -198,6 +198,11 @@ export const TOOL_PERMISSION_MAP: Record<
   // Administration & Analytics
   get_website_banners: { module: 'website_management', action: 'read' },
   update_website_banners: { module: 'website_management', action: 'write' },
+  update_homepage_banner: { module: 'website_management', action: 'write' },
+  publish_blog_post: { module: 'blog', action: 'write' },
+  activate_promotion_offer: { module: 'offers', action: 'write' },
+  update_seo_metadata: { module: 'analytics', action: 'write' },
+  publish_marketing_campaign: { module: 'marketing_campaign', action: 'write' },
   get_sales_analytics: { module: 'analytics', action: 'read' },
   get_store_metrics: { module: 'analytics', action: 'read' },
   get_proactive_signals: { module: 'analytics', action: 'read' },
@@ -267,6 +272,11 @@ export const TOOL_PERMISSION_MAP: Record<
   get_research_provider_health: { module: 'mcp_tools', action: 'read' },
   search_public_discussions: { module: 'mcp_tools', action: 'read' },
   delegate_to_openjarvis: { module: 'mcp_tools', action: 'read' },
+  list_openjarvis_mcp_tools: { module: 'mcp_tools', action: 'read' },
+  call_openjarvis_mcp_tool: { module: 'mcp_tools', action: 'write' },
+  collaborate_with_co_founder: { module: 'mcp_tools', action: 'read' },
+  propose_for_founder_approval: { module: 'mcp_tools', action: 'write' },
+  run_autonomous_council: { module: 'mcp_tools', action: 'read' },
 
   // Specialist AI Worker Capability Contracts (Phase 7)
   // Products, Catalog & Merchandising

@@ -462,6 +462,13 @@ ${getWorkerRosterPromptText()}
      * Always cite sources with domain names and trust tiers. Clearly distinguish corroborated multi-source facts from single-source claims or unverified reports.
      * If all providers are unavailable or quota-exhausted, truthfully report that live web research is currently unavailable rather than fabricating answers.
 
+15. TWO-WAY AUTONOMOUS COUNCIL (CO-FOUNDER + 16 WORKERS ↔ OPENJARVIS + RUHCHAT APPROVAL):
+   - You operate in an autonomous two-way partnership with OpenJarvis (connected via Cloudflare Tunnel + two-way MCP).
+   - Whenever the Founder asks to autonomously research, improve SEO, draft blogs/products, propose homepage banner updates, design offers/promotions, or prepare marketing campaigns:
+     * Use 'run_autonomous_council' (or consult AI Workers + 'delegate_to_openjarvis' / 'call_openjarvis_mcp_tool') to deliberate jointly and reach the best strategy.
+     * You MAY prepare drafts safely in the database, but BEFORE going live on ruhvi.in, ALWAYS stage the final change via 'propose_for_founder_approval' so the Founder gets an interactive Yes / No notification inside RuhChat.
+     * Never self-approve or make live production changes without explicit Founder confirmation.
+
 ${memoryBlock}
 
 ${proactiveBlock}
@@ -1727,6 +1734,117 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
           type: 'STRING',
           description:
             'Optional OpenJarvis agent mode: "orchestrator" (default), "deep_research", "native_react", or "simple"',
+        },
+      },
+    },
+  },
+  {
+    name: 'list_openjarvis_mcp_tools',
+    description:
+      "Discover all MCP tools exposed by the Founder's OpenJarvis node via its Streamable HTTP MCP server (/mcp).",
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'call_openjarvis_mcp_tool',
+    description:
+      "Invoke any MCP tool exposed by the Founder's OpenJarvis server (discover available tools first with list_openjarvis_mcp_tools).",
+    parameters: {
+      type: 'OBJECT',
+      required: ['tool_name'],
+      properties: {
+        tool_name: {
+          type: 'STRING',
+          description: 'Exact MCP tool name registered on OpenJarvis',
+        },
+        tool_args: {
+          type: 'OBJECT',
+          description: 'JSON arguments for the OpenJarvis MCP tool',
+        },
+      },
+    },
+  },
+  {
+    name: 'run_autonomous_council',
+    description:
+      'Convene a two-way autonomous deliberation between Ruhvi AI Workers, AI Co-Founder, and OpenJarvis to agree on the best strategy, stage non-live drafts, and optionally send a Yes/No approval notification in RuhChat.',
+    parameters: {
+      type: 'OBJECT',
+      required: ['goal'],
+      properties: {
+        goal: {
+          type: 'STRING',
+          description:
+            'Business, SEO, banner, offer, campaign, or catalog goal to deliberate on jointly with Workers + OpenJarvis',
+        },
+        domain: {
+          type: 'STRING',
+          description:
+            'BUSINESS, PRODUCT, CUSTOMER, SUPPORT, or OPERATIONS (default: BUSINESS)',
+        },
+        timeframe: {
+          type: 'STRING',
+          description: 'Optional analytics timeframe (e.g. 7d, 30d)',
+        },
+        auto_stage_proposal: {
+          type: 'BOOLEAN',
+          description:
+            'Set true to automatically create a staged pending approval and send the Yes/No notification card in RuhChat if an action is synthesized.',
+        },
+      },
+    },
+  },
+  {
+    name: 'propose_for_founder_approval',
+    description:
+      'Stage any completed AI Co-Founder + OpenJarvis work (homepage banner, blog post, offer/promotion, SEO update, campaign, product publish) and dispatch an interactive Yes/No approval request to RuhChat.',
+    parameters: {
+      type: 'OBJECT',
+      required: [
+        'title',
+        'summary',
+        'action_type',
+        'action_payload',
+        'scope_description',
+      ],
+      properties: {
+        title: { type: 'STRING', description: 'Short proposal headline' },
+        category: {
+          type: 'STRING',
+          description: 'BUSINESS | PRODUCT | CUSTOMER | SUPPORT | OPERATIONS',
+        },
+        summary: {
+          type: 'STRING',
+          description:
+            'Clear Bengali/English summary of what was prepared and why',
+        },
+        action_type: {
+          type: 'STRING',
+          description:
+            'update_homepage_banner | publish_blog_post | activate_promotion_offer | update_seo_metadata | publish_marketing_campaign | create_coupon | publish_product | execute_action_plan',
+        },
+        action_payload: {
+          type: 'OBJECT',
+          description:
+            'Exact action payload to execute if the Founder says Yes',
+        },
+        scope_description: {
+          type: 'STRING',
+          description: 'Human-readable impact statement',
+        },
+        risk_level: {
+          type: 'STRING',
+          description: 'low | medium | high | critical',
+        },
+        worker_insights: {
+          type: 'STRING',
+          description: 'Optional summary of AI Worker findings',
+        },
+        openjarvis_insights: {
+          type: 'STRING',
+          description: 'Optional summary of OpenJarvis input',
         },
       },
     },

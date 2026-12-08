@@ -884,6 +884,29 @@ export async function runProactiveCronScan() {
 
   const durationMs = Date.now() - startTime;
 
+  // 4. Optional Autonomous Council kick-off when top signal warrants proactive proposal
+  if (
+    process.env.OPENJARVIS_URL &&
+    highPrioritySignals.length > 0 &&
+    highPrioritySignals[0]?.recommendedAction
+  ) {
+    try {
+      const topSig = highPrioritySignals[0];
+      const { runAutonomousCouncil } = await import('./autonomous-council');
+      await runAutonomousCouncil({
+        goal: `${topSig.title}: ${topSig.recommendedAction}`,
+        domain: topSig.category === 'OPPORTUNITY' ? 'BUSINESS' : 'OPERATIONS',
+        timeframe: '7d',
+        autoStageProposal: true,
+      });
+    } catch (councilErr) {
+      console.warn(
+        '[Proactive] Autonomous council non-blocking skip:',
+        councilErr
+      );
+    }
+  }
+
   return {
     generatedCount: scanResult.generatedCount,
     suppressedCount: scanResult.suppressedCount,

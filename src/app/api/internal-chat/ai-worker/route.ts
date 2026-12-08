@@ -477,13 +477,22 @@ COMMUNICATION CADENCE:
 ${languageInstruction}
 `;
 
-    const scopes = [
+    let scopes = [
       'orders:read',
       'orders:write',
       'products:read',
       'inventory:read',
       'mcp_tools:read',
     ];
+    if (effectiveDept === 'co_founder' && isAdmin) {
+      try {
+        const { getUserScopes } = await import('@/lib/auth/rbac');
+        const resolved = await getUserScopes(staffUser.id);
+        if (resolved.length > 0) scopes = resolved;
+      } catch {
+        // Keep safe baseline scopes on failure
+      }
+    }
 
     const agentResult = await runCoFounderAgentLoop(messages, {
       apiKey,

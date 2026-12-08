@@ -478,6 +478,124 @@ export function validateActionPayloadSanity(
       return { valid: true };
     }
 
+    case 'update_homepage_banner':
+    case 'update_website_banners': {
+      const hasAnnouncement =
+        payload.banner_text !== undefined ||
+        payload.banner_enabled !== undefined ||
+        payload.banner_color !== undefined ||
+        payload.banner_link !== undefined;
+      const homepageKeys = [
+        'hero_title',
+        'hero_image_url',
+        'hero_cta1_text',
+        'hero_cta1_link',
+        'hero_cta2_text',
+        'hero_cta2_link',
+        'lifestyle_title',
+        'lifestyle_text',
+        'lifestyle_image_url',
+        'lifestyle_cta_text',
+        'lifestyle_cta_link',
+        'why_ruhvi_title',
+        'why_ruhvi_text',
+        'why_ruhvi_cta_text',
+        'why_ruhvi_cta_link',
+      ];
+      const hasHomepage = homepageKeys.some((k) => payload[k] !== undefined);
+      if (!hasAnnouncement && !hasHomepage) {
+        return {
+          valid: false,
+          error: 'At least one banner or homepage content field is required.',
+        };
+      }
+      for (const linkKey of [
+        'banner_link',
+        'hero_image_url',
+        'hero_cta1_link',
+        'hero_cta2_link',
+        'lifestyle_image_url',
+        'lifestyle_cta_link',
+        'why_ruhvi_cta_link',
+      ]) {
+        const val = payload[linkKey];
+        if (typeof val === 'string' && /^\s*(javascript|data):/i.test(val)) {
+          return {
+            valid: false,
+            error: `Unsafe URL scheme in ${linkKey}.`,
+          };
+        }
+      }
+      return { valid: true };
+    }
+
+    case 'publish_blog_post': {
+      if (
+        !payload.blog_id &&
+        !payload.slug &&
+        !(payload.title && payload.content)
+      ) {
+        return {
+          valid: false,
+          error:
+            'blog_id, slug, or (title and content) are required to publish a blog post.',
+        };
+      }
+      return { valid: true };
+    }
+
+    case 'activate_promotion_offer': {
+      if (!payload.promotion_id && !payload.name) {
+        return {
+          valid: false,
+          error:
+            'promotion_id or promotion name is required to activate an offer.',
+        };
+      }
+      if (
+        payload.discount_value !== undefined &&
+        (typeof payload.discount_value !== 'number' ||
+          isNaN(payload.discount_value) ||
+          payload.discount_value <= 0)
+      ) {
+        return {
+          valid: false,
+          error: 'Promotion discount_value must be a positive number.',
+        };
+      }
+      return { valid: true };
+    }
+
+    case 'update_seo_metadata': {
+      if (!['product', 'blog_post'].includes(payload.entity_type)) {
+        return {
+          valid: false,
+          error: 'entity_type must be "product" or "blog_post".',
+        };
+      }
+      if (!payload.entity_id && !payload.slug) {
+        return {
+          valid: false,
+          error: 'entity_id or slug is required for SEO update.',
+        };
+      }
+      return { valid: true };
+    }
+
+    case 'publish_marketing_campaign': {
+      if (
+        !payload.campaign_id &&
+        !payload.meta_campaign_id &&
+        !payload.campaign_name
+      ) {
+        return {
+          valid: false,
+          error: 'campaign_id, meta_campaign_id, or campaign_name is required.',
+        };
+      }
+      return { valid: true };
+    }
+
     default:
       return { valid: true };
   }

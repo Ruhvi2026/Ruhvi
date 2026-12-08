@@ -25,6 +25,15 @@ import {
 } from '@/lib/ai/co-founder/root-cause';
 import { formulateStrategicSolution } from '@/lib/ai/co-founder/strategy-engine';
 import {
+  dispatchWorkerTask,
+  executeMultiWorkerPlan,
+  getWorkerRegistryStatus,
+} from '@/lib/ai/co-founder/workers';
+import {
+  runAutonomousCouncil,
+  stageDraftAndProposeApproval,
+} from '@/lib/ai/co-founder/autonomous-council';
+import {
   generateActionPlanFromStrategy,
   saveActionPlan,
   executeActionPlanToTaskManager,
@@ -81,10 +90,17 @@ export function createRuhviMcpServer(ctx: McpRequestContext): McpServer {
     version: '1.0.0',
   });
 
+  const registeredTools = new Set<string>();
+
   const proxyServer = new Proxy(server, {
     get(target, prop) {
       if (prop === 'tool') {
         return (name: string, ...args: any[]) => {
+          // Guard against accidental duplicate registration
+          if (registeredTools.has(name)) {
+            return;
+          }
+
           // Dynamic Tool Filtering (tools/list)
           // If the token lacks permission, do not register the tool at all.
           // This ensures it does not appear in `tools/list`.
@@ -93,6 +109,7 @@ export function createRuhviMcpServer(ctx: McpRequestContext): McpServer {
           if (err) {
             return;
           }
+          registeredTools.add(name);
 
           const handler = args.pop();
           const wrappedHandler = async (...hArgs: any[]) => {
@@ -576,89 +593,116 @@ function registerReadTools(server: McpServer, ctx: McpRequestContext) {
   );
 
   // -------------------------------------------------------------------------
-  // get_sales_analytics
+  // get_sales_analytics (supports date_from/date_to OR timeframe)
   // -------------------------------------------------------------------------
   server.tool(
     'get_sales_analytics',
-    'Get revenue and order statistics for a date range. Returns totals, order count, and top products.',
+    'Get revenue, order trends, AOV, and top products by date range or timeframe.',
     {
-      date_from: isoDateSchema.describe('Start date (YYYY-MM-DD, inclusive)'),
-      date_to: isoDateSchema.describe('End date (YYYY-MM-DD, inclusive)'),
+      date_from: isoDateSchema
+        .optional()
+        .describe('Optional start date (YYYY-MM-DD, inclusive)'),
+      date_to: isoDateSchema
+        .optional()
+        .describe('Optional end date (YYYY-MM-DD, inclusive)'),
+      timeframe: z
+        .enum(['today', 'yesterday', '7d', '30d', 'this_month', 'last_month'])
+        .default('30d')
+        .describe('Time window when date_from/date_to are omitted'),
     },
-    async ({ date_from, date_to }) => {
-      const supabase = getServiceClient();
+    async ({ date_from, date_to, timeframe }) => {
+      if (date_from && date_to) {
+        const supabase = getServiceClient();
+        const { data: orders, error: ordersError } = await supabase
+          .from('orders')
+          .select('id, total_amount, status, created_at')
+          .gte('created_at', `${date_from}T00:00:00Z`)
+          .lte('created_at', `${date_to}T23:59:59Z`)
+          .neq('status', 'cancelled');
 
-      // Aggregate orders
-      const { data: orders, error: ordersError } = await supabase
-        .from('orders')
-        .select('id, total_amount, status, created_at')
-        .gte('created_at', `${date_from}T00:00:00Z`)
-        .lte('created_at', `${date_to}T23:59:59Z`)
-        .neq('status', 'cancelled');
+        if (ordersError) throw new Error(`DB error: ${ordersError.message}`);
 
-      if (ordersError) throw new Error(`DB error: ${ordersError.message}`);
+        const totalRevenue = (orders ?? []).reduce(
+          (sum, o) => sum + (o.total_amount ?? 0),
+          0
+        );
+        const orderCount = orders?.length ?? 0;
 
-      const totalRevenue = (orders ?? []).reduce(
-        (sum, o) => sum + (o.total_amount ?? 0),
-        0
-      );
-      const orderCount = orders?.length ?? 0;
-
-      // Top products by order items in range
-      const { data: topProducts, error: topError } = await supabase
-        .from('order_items')
-        .select('product_id, quantity, products:products(name, sku)')
-        .in(
-          'order_id',
-          (orders ?? []).map((o) => o.id)
-        )
-        .limit(10);
-
-      if (topError) throw new Error(`DB error: ${topError.message}`);
-
-      // Aggregate by product
-      const productMap: Record<
-        string,
-        { name: string; sku: string; total_qty: number }
-      > = {};
-      for (const item of topProducts ?? []) {
-        const pid = item.product_id;
-        if (!productMap[pid]) {
-          const prod = item.products as any;
-          productMap[pid] = {
-            name: prod?.name ?? 'Unknown',
-            sku: prod?.sku ?? '',
-            total_qty: 0,
-          };
+        let topProducts: any[] = [];
+        if (orderCount > 0) {
+          const { data: topRows, error: topError } = await supabase
+            .from('order_items')
+            .select('product_id, quantity, products:products(name, sku)')
+            .in(
+              'order_id',
+              (orders ?? []).map((o) => o.id)
+            )
+            .limit(10);
+          if (topError) throw new Error(`DB error: ${topError.message}`);
+          topProducts = topRows ?? [];
         }
-        productMap[pid].total_qty += item.quantity ?? 0;
-      }
-      const topList = Object.entries(productMap)
-        .sort((a, b) => b[1].total_qty - a[1].total_qty)
-        .slice(0, 5)
-        .map(([id, v]) => ({ product_id: id, ...v }));
 
+        const productMap: Record<
+          string,
+          { name: string; sku: string; total_qty: number }
+        > = {};
+        for (const item of topProducts) {
+          const pid = item.product_id;
+          if (!productMap[pid]) {
+            const prod = item.products as any;
+            productMap[pid] = {
+              name: prod?.name ?? 'Unknown',
+              sku: prod?.sku ?? '',
+              total_qty: 0,
+            };
+          }
+          productMap[pid].total_qty += item.quantity ?? 0;
+        }
+        const topList = Object.entries(productMap)
+          .sort((a, b) => b[1].total_qty - a[1].total_qty)
+          .slice(0, 5)
+          .map(([id, v]) => ({ product_id: id, ...v }));
+
+        await audit(ctx, 'mcp_get_sales_analytics', 'analytics', undefined, {
+          date_from,
+          date_to,
+        });
+
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  period: { from: date_from, to: date_to },
+                  total_revenue: totalRevenue,
+                  order_count: orderCount,
+                  average_order_value:
+                    orderCount > 0
+                      ? +(totalRevenue / orderCount).toFixed(2)
+                      : 0,
+                  top_products: topList,
+                },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      }
+
+      const report = await getStoreAnalytics({
+        timeframe: timeframe as AnalyticsTimeframe,
+      });
       await audit(ctx, 'mcp_get_sales_analytics', 'analytics', undefined, {
-        date_from,
-        date_to,
+        timeframe,
       });
 
       return {
         content: [
           {
             type: 'text' as const,
-            text: JSON.stringify(
-              {
-                period: { from: date_from, to: date_to },
-                total_revenue: totalRevenue,
-                order_count: orderCount,
-                average_order_value:
-                  orderCount > 0 ? +(totalRevenue / orderCount).toFixed(2) : 0,
-                top_products: topList,
-              },
-              null,
-              2
-            ),
+            text: JSON.stringify(report, null, 2),
           },
         ],
       };
@@ -752,35 +796,6 @@ function registerReadTools(server: McpServer, ctx: McpRequestContext) {
               null,
               2
             ),
-          },
-        ],
-      };
-    }
-  );
-
-  // -------------------------------------------------------------------------
-  // get_sales_analytics
-  // -------------------------------------------------------------------------
-  server.tool(
-    'get_sales_analytics',
-    'Get comprehensive sales analytics, period-over-period trends, order counts, AOV, cancellations, and business anomalies.',
-    {
-      timeframe: z
-        .enum(['today', 'yesterday', '7d', '30d', 'this_month', 'last_month'])
-        .default('30d')
-        .describe('Time window for analytics comparison'),
-    },
-    async ({ timeframe }) => {
-      const report = await getStoreAnalytics({
-        timeframe: timeframe as AnalyticsTimeframe,
-      });
-      await audit(ctx, 'mcp_get_sales_analytics', 'analytics');
-
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify(report, null, 2),
           },
         ],
       };
@@ -1833,56 +1848,109 @@ function registerWriteTools(server: McpServer, ctx: McpRequestContext) {
   );
 
   // -------------------------------------------------------------------------
-  // create_blog_post
+  // create_blog_post (draft-first for autonomous workflows)
   // -------------------------------------------------------------------------
   server.tool(
     'create_blog_post',
-    'Create a new blog post.',
+    'Create a blog post in Supabase (defaults to draft; live publishing requires Founder Yes approval in RuhChat).',
     {
       title: safeStringSchema(256),
       slug: safeStringSchema(256),
-      status: z.enum(['draft', 'published']).default('draft'),
+      content: z
+        .string()
+        .min(10)
+        .default('Draft prepared by AI Co-Founder & OpenJarvis.'),
+      excerpt: z.string().max(500).optional(),
+      meta_title: z.string().max(160).optional(),
+      meta_description: z.string().max(320).optional(),
+      seo_keywords: z.array(z.string()).optional(),
+      category: z.string().optional(),
+      status: z.enum(['draft', 'review', 'published']).default('draft'),
     },
     async (args) => {
       const supabase = getServiceClient();
+      const safeStatus = args.status === 'published' ? 'draft' : args.status;
       const { data, error } = await supabase
         .from('blog_posts')
-        .insert(args)
-        .select()
+        .insert({
+          title: args.title,
+          slug: args.slug,
+          content: args.content,
+          excerpt: args.excerpt || null,
+          meta_title: args.meta_title || null,
+          meta_description: args.meta_description || null,
+          seo_keywords: args.seo_keywords || [],
+          category: args.category || 'Jewellery Guide',
+          status: safeStatus,
+          is_published: false,
+          created_by_api_key: ctx.keyId,
+        })
+        .select('id, title, slug, status')
         .single();
       if (error) throw new Error(`DB error: ${error.message}`);
-      await audit(ctx, 'mcp_create_blog_post', 'blog', data.id);
+      await audit(ctx, 'mcp_create_blog_post', 'blog', data.id, {
+        status: safeStatus,
+      });
       return {
         content: [
-          { type: 'text' as const, text: JSON.stringify(data, null, 2) },
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              {
+                ...data,
+                note: 'Saved as draft. Call propose_for_founder_approval to publish live after Founder Yes in RuhChat.',
+              },
+              null,
+              2
+            ),
+          },
         ],
       };
     }
   );
 
   // -------------------------------------------------------------------------
-  // create_offer
+  // create_offer (writes inactive promotion draft to real promotions table)
   // -------------------------------------------------------------------------
   server.tool(
     'create_offer',
-    'Create an offer.',
+    'Create a promotion/offer draft in the promotions table (inactive until approved via RuhChat).',
     {
       title: safeStringSchema(128),
-      description: safeStringSchema(512),
-      is_active: z.boolean().default(true),
+      description: z.string().max(512).optional(),
+      discount_type: z.enum(['percentage', 'fixed']).default('percentage'),
+      discount_value: z.number().positive().default(10),
+      applicable_to: z.string().default('all'),
+      is_active: z.boolean().default(false),
     },
     async (args) => {
       const supabase = getServiceClient();
       const { data, error } = await supabase
-        .from('offers')
-        .insert(args)
-        .select()
+        .from('promotions')
+        .insert({
+          name: args.title,
+          discount_type: args.discount_type,
+          discount_value: args.discount_value,
+          active: false,
+          applicable_to: args.applicable_to,
+        })
+        .select('*')
         .single();
       if (error) throw new Error(`DB error: ${error.message}`);
       await audit(ctx, 'mcp_create_offer', 'offers', data.id);
       return {
         content: [
-          { type: 'text' as const, text: JSON.stringify(data, null, 2) },
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              {
+                ...data,
+                note: 'Promotion saved as inactive draft. Call propose_for_founder_approval with action_type="activate_promotion_offer" to request Founder Yes/No in RuhChat.',
+              },
+              null,
+              2
+            ),
+          },
         ],
       };
     }
@@ -1974,20 +2042,53 @@ function registerWriteTools(server: McpServer, ctx: McpRequestContext) {
   );
 
   // -------------------------------------------------------------------------
-  // update_website_banners
+  // update_website_banners (stages change & asks Founder Yes/No in RuhChat)
   // -------------------------------------------------------------------------
   server.tool(
     'update_website_banners',
-    'Update website banners (stub)',
+    'Stage website announcement bar or homepage hero banner changes and notify Founder in RuhChat for Yes/No live approval.',
     {
-      banner_id: z.string(),
-      active: z.boolean(),
+      banner_text: z.string().max(240).optional(),
+      banner_enabled: z.boolean().optional(),
+      banner_color: z.string().max(40).optional(),
+      banner_link: z.string().max(500).optional(),
+      hero_title: z.string().max(200).optional(),
+      hero_image_url: z.string().max(500).optional(),
+      hero_cta1_text: z.string().max(60).optional(),
+      hero_cta1_link: z.string().max(500).optional(),
+      reason: z
+        .string()
+        .max(500)
+        .default('OpenJarvis banner optimization proposal'),
     },
-    async ({ banner_id, active }) => {
-      await audit(ctx, 'mcp_update_website_banners', 'website_management');
+    async ({ reason, ...bannerPayload }) => {
+      const staged = await stageDraftAndProposeApproval({
+        title:
+          bannerPayload.hero_title ||
+          bannerPayload.banner_text ||
+          'Website Banner Update',
+        category: 'OPERATIONS',
+        fact: reason,
+        interpretation:
+          'Banner update staged by OpenJarvis / AI Workers via MCP.',
+        recommendation: reason,
+        proposedAction: {
+          actionType: 'update_homepage_banner',
+          actionPayload: bannerPayload,
+          scopeDescription: reason,
+          riskLevel: 'medium',
+          targetEntity: 'homepage_banner',
+        },
+      });
+      await audit(
+        ctx,
+        'mcp_update_website_banners',
+        'website_management',
+        staged.approvalId
+      );
       return {
         content: [
-          { type: 'text' as const, text: JSON.stringify({ success: true }) },
+          { type: 'text' as const, text: JSON.stringify(staged, null, 2) },
         ],
       };
     }
@@ -2103,6 +2204,217 @@ function registerWriteTools(server: McpServer, ctx: McpRequestContext) {
             type: 'text' as const,
             text: JSON.stringify(res, null, 2),
           },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // dispatch_worker_task (OpenJarvis -> 16 Ruhvi AI Workers)
+  // -------------------------------------------------------------------------
+  server.tool(
+    'dispatch_worker_task',
+    'Consult or delegate an analytical/operational task to one of Ruhvi’s 16 specialized AI Workers (or "auto").',
+    {
+      worker_id: z.string().default('auto'),
+      task: z.string().min(3).max(2000),
+      timeframe: z.string().optional(),
+      parameters: z.record(z.string(), z.any()).optional(),
+    },
+    async ({ worker_id, task, timeframe, parameters }) => {
+      const dispatchRes = await dispatchWorkerTask(worker_id, {
+        task,
+        timeframe,
+        parameters,
+      });
+      await audit(ctx, 'mcp_dispatch_worker_task', 'ai_worker', worker_id, {
+        selectedWorkerId: dispatchRes.workerId,
+      });
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(dispatchRes, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // get_worker_statuses
+  // -------------------------------------------------------------------------
+  server.tool(
+    'get_worker_statuses',
+    'List all 16 Ruhvi specialized AI Agent Workers and their live operational capabilities.',
+    {},
+    async () => {
+      const statuses = getWorkerRegistryStatus();
+      await audit(ctx, 'mcp_get_worker_statuses', 'ai_worker');
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify(statuses, null, 2) },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // execute_multi_worker_plan
+  // -------------------------------------------------------------------------
+  server.tool(
+    'execute_multi_worker_plan',
+    'Decompose a multi-domain business goal and consult multiple Ruhvi AI Workers in parallel.',
+    {
+      goal: z.string().min(3).max(2000),
+      timeframe: z.string().optional(),
+    },
+    async ({ goal, timeframe }) => {
+      const planResult = await executeMultiWorkerPlan(goal, { timeframe });
+      await audit(ctx, 'mcp_execute_multi_worker_plan', 'ai_worker');
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify(planResult, null, 2) },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // collaborate_with_co_founder (OpenJarvis <-> AI Co-Founder discussion)
+  // -------------------------------------------------------------------------
+  server.tool(
+    'collaborate_with_co_founder',
+    'Discuss an idea or finding jointly with Ruhvi’s AI Co-Founder and specialist AI Workers to reach consensus before preparing any site changes.',
+    {
+      topic: z.string().min(3).max(2000),
+      openjarvis_findings: z.string().max(3000).optional(),
+      timeframe: z.string().optional(),
+    },
+    async ({ topic, openjarvis_findings, timeframe }) => {
+      const workerResult = await executeMultiWorkerPlan(
+        openjarvis_findings
+          ? `${topic}\n\nOpenJarvis input to cross-check:\n${openjarvis_findings}`
+          : topic,
+        { timeframe: timeframe || '30d' }
+      );
+      await audit(ctx, 'mcp_collaborate_with_co_founder', 'co_founder');
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              {
+                status: 'consensus_ready',
+                topic,
+                workersConsulted: Array.from(
+                  new Set(
+                    (workerResult.stepsExecuted || []).map((s) => s.workerId)
+                  )
+                ),
+                summaryForVoice: workerResult.summaryForVoice,
+                executiveSummary: workerResult.executiveSummary,
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // propose_for_founder_approval (stages draft + notifies RuhChat Yes/No)
+  // -------------------------------------------------------------------------
+  server.tool(
+    'propose_for_founder_approval',
+    'Stage completed autonomous work (SEO, blog draft, homepage banner, offer/promotion, campaign) and notify the Founder in RuhChat for Yes/No approval before going live.',
+    {
+      title: safeStringSchema(140),
+      category: z
+        .enum(['BUSINESS', 'PRODUCT', 'CUSTOMER', 'SUPPORT', 'OPERATIONS'])
+        .default('BUSINESS'),
+      summary: z.string().min(5).max(3000),
+      action_type: z.enum([
+        'update_homepage_banner',
+        'publish_blog_post',
+        'activate_promotion_offer',
+        'update_seo_metadata',
+        'publish_marketing_campaign',
+        'create_coupon',
+        'publish_product',
+        'execute_action_plan',
+      ]),
+      action_payload: z.record(z.string(), z.any()),
+      scope_description: z.string().min(5).max(500),
+      risk_level: z
+        .enum(['low', 'medium', 'high', 'critical'])
+        .default('medium'),
+      worker_insights: z.string().max(1200).optional(),
+      openjarvis_insights: z.string().max(1200).optional(),
+    },
+    async (args) => {
+      const res = await stageDraftAndProposeApproval({
+        title: args.title,
+        category: args.category,
+        fact: args.worker_insights || args.summary,
+        interpretation: args.openjarvis_insights || args.summary,
+        recommendation: args.summary,
+        workerInsights: args.worker_insights,
+        openJarvisInsights: args.openjarvis_insights,
+        proposedAction: {
+          actionType: args.action_type,
+          actionPayload: args.action_payload,
+          scopeDescription: args.scope_description,
+          riskLevel: args.risk_level,
+        },
+      });
+      await audit(
+        ctx,
+        'mcp_propose_for_founder_approval',
+        'co_founder_approval',
+        res.approvalId,
+        { actionType: args.action_type }
+      );
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify(res, null, 2) },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // run_autonomous_council
+  // -------------------------------------------------------------------------
+  server.tool(
+    'run_autonomous_council',
+    'Run the full two-way autonomous deliberation between Ruhvi AI Workers, AI Co-Founder, and OpenJarvis, optionally staging drafts and sending a RuhChat Yes/No approval card.',
+    {
+      goal: z.string().min(5).max(2000),
+      domain: z
+        .enum(['BUSINESS', 'PRODUCT', 'CUSTOMER', 'SUPPORT', 'OPERATIONS'])
+        .default('BUSINESS'),
+      timeframe: z.string().optional(),
+      auto_stage_proposal: z.boolean().default(false),
+    },
+    async ({ goal, domain, timeframe, auto_stage_proposal }) => {
+      const councilRes = await runAutonomousCouncil({
+        goal,
+        domain,
+        timeframe,
+        autoStageProposal: auto_stage_proposal,
+      });
+      await audit(
+        ctx,
+        'mcp_run_autonomous_council',
+        'co_founder',
+        councilRes.approvalId
+      );
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify(councilRes, null, 2) },
         ],
       };
     }
