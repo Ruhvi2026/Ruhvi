@@ -30,6 +30,7 @@ import {
   AIWorkerPersona,
 } from '../lib/personas';
 import { supabase, getCurrentUserId } from '../lib/supabase';
+import { fetchMobileAuthed } from '../lib/mobileAuth';
 import VoiceNotePlayer from '../components/VoiceNotePlayer';
 import ForwardMessageModal from '../components/ForwardMessageModal';
 import FileAttachmentCard, { FileItem } from '../components/FileAttachmentCard';
@@ -228,49 +229,39 @@ export default function CoFounderChatScreen({ navigation, route }: any) {
       let token = authToken || (await AsyncStorage.getItem('ruhvi_mobile_jwt'));
       if (!token) return;
 
-      for (const endpoint of CO_FOUNDER_ENDPOINTS) {
-        try {
-          const res = await fetch(endpoint, {
-            method: 'GET',
-            headers: {
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.hasAlerts && data.proactiveMessage) {
-              setActiveAlerts(data.alerts || []);
+      const res = await fetchMobileAuthed(CO_FOUNDER_ENDPOINTS, {
+        method: 'GET',
+      });
+      if (res && res.ok) {
+        const data = await res.json();
+        if (data.hasAlerts && data.proactiveMessage) {
+          setActiveAlerts(data.alerts || []);
 
-              // Check if top alert was already posted in this chat
-              const lastAlertId = await AsyncStorage.getItem('ruhvi_last_proactive_alert_id');
-              const currentAlertId = data.alerts?.[0]?.id || 'alert_active';
+          // Check if top alert was already posted in this chat
+          const lastAlertId = await AsyncStorage.getItem('ruhvi_last_proactive_alert_id');
+          const currentAlertId = data.alerts?.[0]?.id || 'alert_active';
 
-              if (lastAlertId !== currentAlertId) {
-                await AsyncStorage.setItem('ruhvi_last_proactive_alert_id', currentAlertId);
+          if (lastAlertId !== currentAlertId) {
+            await AsyncStorage.setItem('ruhvi_last_proactive_alert_id', currentAlertId);
 
-                const alertMsg: ChatMessage = {
-                  id: `proactive_${Date.now()}`,
-                  sender: 'assistant',
-                  text: data.proactiveMessage,
-                  timestamp: Date.now(),
-                  provider: 'Ruhvi Proactive System',
-                  toolExecuted: true,
-                };
+            const alertMsg: ChatMessage = {
+              id: `proactive_${Date.now()}`,
+              sender: 'assistant',
+              text: data.proactiveMessage,
+              timestamp: Date.now(),
+              provider: 'Ruhvi Proactive System',
+              toolExecuted: true,
+            };
 
-                setMessages((prev) => {
-                  if (prev.some((m) => m.text === data.proactiveMessage)) return prev;
-                  const next = [...prev, alertMsg];
-                  persistMessages(next);
-                  return next;
-                });
-              }
-            } else {
-              setActiveAlerts([]);
-            }
-            break;
+            setMessages((prev) => {
+              if (prev.some((m) => m.text === data.proactiveMessage)) return prev;
+              const next = [...prev, alertMsg];
+              persistMessages(next);
+              return next;
+            });
           }
-        } catch {
-          // ignore network glitch on GET
+        } else {
+          setActiveAlerts([]);
         }
       }
     } catch (err) {
@@ -631,37 +622,37 @@ export default function CoFounderChatScreen({ navigation, route }: any) {
       let usedModel = '';
       let toolExecuted = false;
 
-      for (const endpoint of endpoints) {
-        try {
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify(requestBody),
-          });
+      const res = await fetchMobileAuthed(endpoints, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      });
 
-          if (res.ok) {
-            const data = await res.json();
-            assistantReply = data.response || 'Action completed.';
-            usedProvider = data.provider || '';
-            usedModel = data.model || '';
-            toolExecuted = Boolean(
-              data.agent?.toolCallsExecuted?.length || data.toolCallsExecuted?.length
-            );
-            responseReceived = true;
-            break;
-          } else if (res.status === 401 || res.status === 403) {
-            const errData = await res.json().catch(() => ({}));
-            assistantReply =
-              errData.error ||
-              'Authentication issue: Please verify your staff permissions or re-login.';
-            responseReceived = true;
-            break;
-          }
-        } catch (networkErr) {
-          console.warn(`Endpoint ${endpoint} failed:`, networkErr);
+      if (res) {
+        if (res.ok) {
+          const data = await res.json();
+          assistantReply = data.response || 'Action completed.';
+          usedProvider = data.provider || '';
+          usedModel = data.model || '';
+          toolExecuted = Boolean(
+            data.agent?.toolCallsExecuted?.length || data.toolCallsExecuted?.length
+          );
+          responseReceived = true;
+        } else if (res.status === 401 || res.status === 403) {
+          const errData = await res.json().catch(() => ({}));
+          assistantReply =
+            errData.error ||
+            'Authentication issue: Please verify your staff permissions or re-login.';
+          responseReceived = true;
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          assistantReply =
+            errData.response ||
+            errData.error ||
+            `Server returned HTTP ${res.status}. Please try again.`;
+          responseReceived = true;
         }
       }
 
@@ -981,41 +972,41 @@ export default function CoFounderChatScreen({ navigation, route }: any) {
         department: activePersona.department,
       };
 
-    // Try primary then fallback endpoint
-    for (const endpoint of endpoints) {
-      try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(requestBody),
-        });
+    // Try primary then fallback endpoint with automatic WhatsApp-style token refresh on 401
+    const res = await fetchMobileAuthed(endpoints, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(requestBody),
+    });
 
-        if (res.ok) {
-          const data = await res.json();
-          assistantReply = data.response || 'Action completed.';
-          usedProvider = data.provider || '';
-          usedModel = data.model || '';
-          toolExecuted = Boolean(
-            data.agent?.toolCallsExecuted?.length || data.toolCallsExecuted?.length
-          );
-          if (Array.isArray(data.files) && data.files.length > 0) {
-            createdFilesFromAi = data.files;
-          }
-          responseReceived = true;
-          break;
-        } else if (res.status === 401 || res.status === 403) {
-          const errData = await res.json().catch(() => ({}));
-          assistantReply =
-            errData.error ||
-            'Authentication issue: Please verify your staff permissions or re-login.';
-          responseReceived = true;
-          break;
+    if (res) {
+      if (res.ok) {
+        const data = await res.json();
+        assistantReply = data.response || 'Action completed.';
+        usedProvider = data.provider || '';
+        usedModel = data.model || '';
+        toolExecuted = Boolean(
+          data.agent?.toolCallsExecuted?.length || data.toolCallsExecuted?.length
+        );
+        if (Array.isArray(data.files) && data.files.length > 0) {
+          createdFilesFromAi = data.files;
         }
-      } catch (networkErr) {
-        console.warn(`Endpoint ${endpoint} failed:`, networkErr);
+        responseReceived = true;
+      } else if (res.status === 401 || res.status === 403) {
+        const errData = await res.json().catch(() => ({}));
+        assistantReply =
+          errData.error ||
+          'Authentication issue: Please verify your staff permissions or re-login.';
+        responseReceived = true;
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        assistantReply =
+          errData.response ||
+          errData.error ||
+          `Server returned HTTP ${res.status}. Please try again.`;
+        responseReceived = true;
       }
     }
 

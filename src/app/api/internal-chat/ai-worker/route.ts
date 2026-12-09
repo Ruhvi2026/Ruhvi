@@ -497,7 +497,7 @@ ${languageInstruction}
 
     const agentResult = await runCoFounderAgentLoop(messages, {
       apiKey,
-      modelName: 'gemini-3.8-flash',
+      modelName: 'gemini-3.5-flash-lite',
       systemInstruction: fullSystemInstruction,
       scopes,
       userId: staffUser.id,

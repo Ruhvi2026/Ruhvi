@@ -100,6 +100,9 @@ export default function LoginScreen({ onLoginSuccess }: any) {
       // Step 4: Inject the Custom JWT into the Supabase Client
       setSupabaseToken(authResult.supabaseToken);
       await AsyncStorage.setItem('ruhvi_mobile_jwt', authResult.supabaseToken);
+      if (authResult.refreshToken) {
+        await AsyncStorage.setItem('ruhvi_mobile_refresh_token', authResult.refreshToken);
+      }
       await AsyncStorage.setItem('ruhvi_user_id', authResult.supabaseUserId);
       if (authResult.role) {
         await AsyncStorage.setItem('ruhvi_user_role', authResult.role);

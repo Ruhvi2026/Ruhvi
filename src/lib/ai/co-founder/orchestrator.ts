@@ -707,6 +707,7 @@ export async function runGeminiAgentLoop(
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(requestBody),
+              signal: AbortSignal.timeout(20000),
             });
 
             if (!res.ok) {
