@@ -958,6 +958,7 @@ async function executeApprovedBusinessActionInternal(
         };
       }
 
+      // ── Activate Promotion / Offer ──────────────────────────────────────
       // ── Activate Promotion / Offer (with Checkout Coupon & Optional Banner) ─
       case 'activate_promotion_offer': {
         const nowIso = new Date().toISOString();
@@ -1015,7 +1016,6 @@ async function executeApprovedBusinessActionInternal(
           rollbackSnapshot.promoId = promo.id;
         }
         affectedEntities.push({ type: 'promotion', id: promo.id });
-
         // Wire live checkout coupon if coupon_code provided (since checkout validates `coupons`)
         let activatedCoupon: any = null;
         const rawCode =

@@ -8,6 +8,11 @@ import {
   chatWithOpenJarvis,
   type OpenJarvisChatMessage,
 } from '@/lib/openjarvis/client';
+import {
+  FOUNDER_BUSINESS_CHARTER_PROMPT,
+  evaluateBusinessHealthSnapshot,
+  formatBusinessHealthForPrompt,
+} from '@/lib/ai/co-founder/business-governance';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,8 +64,40 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const hasCharter = messages.some(
+      (m) =>
+        m.role === 'system' &&
+        m.content.includes(
+          'RUHVI FOUNDER & EMPLOYEE BUSINESS OPERATING CHARTER'
+        )
+    );
+
+    let enrichedMessages = messages;
+    if (!hasCharter) {
+      let liveHealthText = '';
+      try {
+        const snapshot = await Promise.race([
+          evaluateBusinessHealthSnapshot(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        ]);
+        if (snapshot) {
+          liveHealthText = `\n\n${formatBusinessHealthForPrompt(snapshot)}`;
+        }
+      } catch {
+        // Non-blocking fallback when offline or in unit tests
+      }
+
+      enrichedMessages = [
+        {
+          role: 'system',
+          content: `You are OpenJarvis, acting as a disciplined Business Co-Founder for Ruhvi Jewels (ruhvi.in).\n\n${FOUNDER_BUSINESS_CHARTER_PROMPT}${liveHealthText}`,
+        },
+        ...messages,
+      ];
+    }
+
     const result = await chatWithOpenJarvis({
-      messages,
+      messages: enrichedMessages,
       model: typeof body?.model === 'string' ? body.model : 'gemini-3.5-flash',
       agent: typeof body?.agent === 'string' ? body.agent : undefined,
       temperature:

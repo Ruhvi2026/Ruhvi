@@ -13,6 +13,11 @@ import {
   loadSkillsForWorker,
   createSkillRunTrace,
 } from '@/lib/ai/skills';
+import {
+  FOUNDER_BUSINESS_CHARTER_PROMPT,
+  evaluateBusinessHealthSnapshot,
+  formatBusinessHealthForPrompt,
+} from '../business-governance';
 
 export interface WorkerChatResult {
   conversationId: string;
@@ -91,6 +96,19 @@ export async function handleWorkerDirectChat(
     ? `\nActive Runtime Skills & Governed Instructions:\n${runtimeSkills.map((s) => `[Skill: ${s.name} v${s.version}]\n${s.instructions}`).join('\n\n')}`
     : '';
 
+  let liveHealthContext = '';
+  try {
+    const snap = await Promise.race([
+      evaluateBusinessHealthSnapshot(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (snap) {
+      liveHealthContext = `\n\n${formatBusinessHealthForPrompt(snap)}`;
+    }
+  } catch {
+    // Non-blocking in offline or mocked environments
+  }
+
   const systemInstruction = `You are ${def.name} (${def.role}) at Ruhvi Jewellery (ruhvi.in).
 Your Primary Objective: ${def.objective}
 
@@ -109,10 +127,12 @@ ${skillInstructionsText}
 
 Permission Scope: ${def.permissionScope.join(', ')}
 
+${FOUNDER_BUSINESS_CHARTER_PROMPT}${liveHealthContext}
+
 Guidelines:
-- Speak directly as this specialist. Be concise, highly analytical, and business-focused.
+- Speak directly as this specialist, but ALWAYS think like a Business Co-Founder: weigh net profit/margin, cash flow, stock readiness (14-day artisan lead time), COD/RTO risk, LTV/Privé retention, luxury brand integrity, and GST/policy accuracy.
 - Support English, Bengali (Bangla/Banglish), and Hindi naturally.
-- When asked for operational insights, metrics, or recommendations, provide evidence-based analysis.
+- When asked for operational insights, metrics, or recommendations, provide evidence-based analysis with Target KPI, opportunity cost, and Rollback Trigger.
 - If an action requires business execution or data mutation (e.g. price change, coupon creation, stock update, migration), outline what needs approval from the founder.
 - Never pretend to execute mutating actions without explicit founder authorization.`;
 

@@ -34,6 +34,10 @@ import {
   stageDraftAndProposeApproval,
 } from '@/lib/ai/co-founder/autonomous-council';
 import {
+  evaluateBusinessHealthSnapshot,
+  evaluateCommercialProposal,
+} from '@/lib/ai/co-founder/business-governance';
+import {
   generateActionPlanFromStrategy,
   saveActionPlan,
   executeActionPlanToTaskManager,
@@ -1369,6 +1373,91 @@ function registerReadTools(server: McpServer, ctx: McpRequestContext) {
       };
     }
   );
+
+  // -------------------------------------------------------------------------
+  // get_business_health_snapshot
+  // -------------------------------------------------------------------------
+  server.tool(
+    'get_business_health_snapshot',
+    'Get Ruhvi 360-degree live Business Health & Unit Economics snapshot (net margin after 3% GST, COGS, shipping, packaging, PG fees, RTO drag; active coupons/promos; inventory capital; ops backlog). ALWAYS call before proposing offers or campaigns.',
+    {},
+    async () => {
+      const snapshot = await evaluateBusinessHealthSnapshot();
+      await audit(ctx, 'mcp_get_business_health_snapshot', 'analytics');
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(snapshot, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  // -------------------------------------------------------------------------
+  // evaluate_business_decision
+  // -------------------------------------------------------------------------
+  server.tool(
+    'evaluate_business_decision',
+    'Simulate and audit a proposed coupon, promotion, price change, or ad campaign against all 8 Ruhvi Business Pillars (profit/loss, break-even volume lift, overlap, stock runway, RTO risk, brand cap, rollback trigger).',
+    {
+      action_type: z
+        .enum([
+          'activate_promotion_offer',
+          'create_coupon',
+          'publish_marketing_campaign',
+          'update_homepage_banner',
+          'update_product',
+        ])
+        .default('activate_promotion_offer'),
+      title: z.string().max(140).optional(),
+      discount_type: z.enum(['percentage', 'fixed', 'flat']).optional(),
+      discount_value: z.number().nonnegative().optional(),
+      min_order_amount: z.number().min(0).optional(),
+      coupon_code: z.string().max(32).optional(),
+      applicable_to: z.string().optional(),
+      end_date: z.string().optional(),
+      daily_ad_budget_inr: z.number().nonnegative().optional(),
+      expected_roas: z.number().nonnegative().optional(),
+      prepaid_only: z.boolean().optional(),
+      is_clearance: z.boolean().optional(),
+    },
+    async (args) => {
+      const assessment = await evaluateCommercialProposal({
+        actionType: args.action_type,
+        title: args.title,
+        discountType: args.discount_type,
+        discountValue: args.discount_value,
+        minOrderAmount: args.min_order_amount,
+        couponCode: args.coupon_code,
+        applicableTo: args.applicable_to,
+        endDate: args.end_date,
+        dailyAdBudgetInr: args.daily_ad_budget_inr,
+        expectedRoas: args.expected_roas,
+        prepaidOnly: args.prepaid_only,
+        isClearance: args.is_clearance,
+      });
+      await audit(
+        ctx,
+        'mcp_evaluate_business_decision',
+        'analytics',
+        undefined,
+        {
+          actionType: args.action_type,
+          verdict: assessment.verdict,
+        }
+      );
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(assessment, null, 2),
+          },
+        ],
+      };
+    }
+  );
 }
 
 // ===========================================================================
@@ -1498,6 +1587,43 @@ function registerWriteTools(server: McpServer, ctx: McpRequestContext) {
               text: JSON.stringify({
                 error: 'Percentage discount cannot exceed 100',
               }),
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      // Mandatory Business & Unit Economics Gate before live coupon creation
+      const assessment = await evaluateCommercialProposal({
+        actionType: 'create_coupon',
+        title: `MCP Coupon ${code.toUpperCase()}`,
+        discountType: discount_type,
+        discountValue: discount_value,
+        minOrderAmount: min_order_amount ?? 0,
+        couponCode: code.toUpperCase(),
+        expiresAt: expires_at ?? null,
+        usageLimit: usage_limit ?? null,
+      });
+
+      if (!assessment.approvedForStaging) {
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  error:
+                    'Blocked by Ruhvi Business Governance Gate: proposed coupon is unprofitable or violates commercial safeguards.',
+                  verdict: assessment.verdict,
+                  blockingReasons: assessment.blockingReasons,
+                  recommendedMinOrderAmountInr:
+                    assessment.recommendedMinOrderAmountInr,
+                  requiredGuardrails: assessment.requiredGuardrails,
+                  hint: 'Adjust discount/min_order_amount/expires_at or stage via propose_for_founder_approval for Founder review.',
+                },
+                null,
+                2
+              ),
             },
           ],
           isError: true,

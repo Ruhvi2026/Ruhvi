@@ -63,11 +63,11 @@ export class ProductWorker implements AIWorkerInterface {
     try {
       const supabase = getServiceClient();
 
-      // 1. Ingest products from Supabase
+      // 1. Ingest products from Supabase (including cost_price for unit economics)
       const { data: products, error } = await supabase
         .from('products')
         .select(
-          'id, name, sku, slug, price, mrp, stock_quantity, status, description, created_at'
+          'id, name, sku, slug, price, mrp, cost_price, stock_quantity, status, description, created_at'
         )
         .limit(100);
 
@@ -90,9 +90,25 @@ export class ProductWorker implements AIWorkerInterface {
       const averagePrice =
         totalCount > 0 ? Math.round(totalPrice / totalCount) : 0;
 
-      // Identify poorly described products
+      // Identify poorly described products, margin warnings, and tied working capital
       const thinDescriptionList = productList.filter(
         (p) => !p.description || p.description.trim().length < 80
+      );
+      const thinMarginList = productList.filter((p) => {
+        const price = Number(p.price) || 0;
+        const cost = Number(p.cost_price) || 0;
+        if (price <= 0 || cost <= 0) return false;
+        const grossMarginPct = ((price - cost) / price) * 100;
+        return grossMarginPct < 35;
+      });
+      const workingCapitalTiedInr = Math.round(
+        productList.reduce((acc, p) => {
+          const price = Number(p.price) || 0;
+          const qty = Math.max(0, Number(p.stock_quantity) || 0);
+          const unitCost =
+            Number(p.cost_price) > 0 ? Number(p.cost_price) : price * 0.38;
+          return acc + qty * unitCost;
+        }, 0)
       );
 
       // Ingest SKU variant counts from product_variants
@@ -160,6 +176,16 @@ export class ProductWorker implements AIWorkerInterface {
           `${outOfStockList.length} products are out of stock, causing bounce rates on direct search links.`
         );
       }
+
+      if (thinMarginList.length > 0) {
+        problems.push(
+          `${thinMarginList.length} SKUs have thin or negative gross margin (< 35% vs cost_price): exclude from aggressive coupon discounts.`
+        );
+      }
+
+      findings.push(
+        `Estimated inventory working capital across catalog: ₹${workingCapitalTiedInr.toLocaleString('en-IN')}.`
+      );
 
       // Generate enrichment template sample
       const enrichedCopySample = {
@@ -248,6 +274,8 @@ export class ProductWorker implements AIWorkerInterface {
             outOfStockCount: outOfStockList.length,
             averagePrice,
             thinDescriptionCount: thinDescriptionList.length,
+            thinMarginCount: thinMarginList.length,
+            workingCapitalTiedInr,
           },
           enrichedCopySample,
         },

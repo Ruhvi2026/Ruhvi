@@ -43,6 +43,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_analytics_performance',
     ],
     allowedTools: [
@@ -94,6 +95,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_marketing',
       'research_general_web_research',
     ],
@@ -145,6 +147,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_seo',
       'research_general_web_research',
     ],
@@ -196,6 +199,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_product',
       'research_competitor_intelligence',
     ],
@@ -245,6 +249,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'research_competitor_intelligence',
       'research_general_web_research',
       'research_social_listening',
@@ -300,6 +305,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_sales_conversion',
     ],
     allowedTools: [
@@ -348,6 +354,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_customer_support',
     ],
     allowedTools: [
@@ -396,6 +403,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_content_blog',
     ],
     allowedTools: [
@@ -444,6 +452,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_inventory',
     ],
     allowedTools: [
@@ -496,6 +505,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_review_feedback',
       'research_social_listening',
     ],
@@ -544,6 +554,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_execution',
     ],
     allowedTools: [
@@ -592,6 +603,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_monitoring_verification',
     ],
     allowedTools: [
@@ -639,6 +651,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_orders_logistics',
     ],
     allowedTools: [
@@ -691,6 +704,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_accounts_tax',
     ],
     allowedTools: [
@@ -743,6 +757,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_performance_intelligence',
     ],
     allowedTools: [
@@ -788,6 +803,7 @@ const RAW_CAPABILITY_MANIFESTS: Record<
       'shared_evidence_quality',
       'shared_source_trust_policy',
       'shared_prompt_injection_boundary',
+      'shared_business_acumen',
       'worker_security_intelligence',
     ],
     allowedTools: [

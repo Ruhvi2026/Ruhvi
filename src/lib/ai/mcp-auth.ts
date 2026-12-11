@@ -227,6 +227,8 @@ export const TOOL_PERMISSION_MAP: Record<
   add_competitor: { module: 'analytics', action: 'write' },
   browse_website: { module: 'analytics', action: 'read' },
   get_business_context: { module: 'analytics', action: 'read' },
+  get_business_health_snapshot: { module: 'analytics', action: 'read' },
+  evaluate_business_decision: { module: 'analytics', action: 'read' },
   run_business_intelligence_scan: { module: 'analytics', action: 'read' },
   get_category_margin_breakdown: { module: 'analytics', action: 'read' },
   investigate_root_cause: { module: 'analytics', action: 'read' },

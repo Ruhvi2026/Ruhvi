@@ -647,7 +647,7 @@ export function decomposeGoalIntoPlan(
             workerName: 'Growth Marketing Worker',
             title:
               'Synthesize cross-channel growth opportunities and campaigns',
-            task: `Develop high-impact marketing strategy, promotional campaigns, and ad hooks based on findings: ${text}`,
+            task: `Develop high-impact marketing strategy, margin-verified promotional campaigns (positive net contribution after COGS, 3% GST, shipping, packaging, PG, RTO), and ad hooks based on findings: ${text}`,
             stageIndex: 1,
             dependsOn: ['step_1', 'step_2', 'step_4'],
             isParallelSafe: true,
@@ -663,8 +663,9 @@ export function decomposeGoalIntoPlan(
             stepId: 'step_1',
             workerId: 'worker_product',
             workerName: 'Product & Catalog Worker',
-            title: 'Identify hero products and catalog inventory readiness',
-            task: `Inspect product inventory, pricing, and catalog details for the campaign: ${text}`,
+            title:
+              'Identify hero products, gross margins, and inventory readiness',
+            task: `Inspect product inventory, stock readiness (exclude low/out-of-stock SKUs), unit margins, and catalog details for the campaign: ${text}`,
             stageIndex: 0,
             dependsOn: [],
             isParallelSafe: true,
@@ -698,8 +699,8 @@ export function decomposeGoalIntoPlan(
             workerId: 'worker_marketing',
             workerName: 'Growth Marketing Worker',
             title:
-              'Generate high-converting ad copy, hooks, and creative variations',
-            task: `Create multi-channel marketing campaigns, social hooks, and ad copy: ${text}`,
+              'Generate margin-verified ad copy, offer guardrails, and creative hooks',
+            task: `Create multi-channel marketing campaigns, social hooks, and margin/RTO-safe offer guardrails (verify >= 15% net contribution, non-stacking coupons, expiry cap, >= 3.0x ROAS): ${text}`,
             stageIndex: 1,
             dependsOn: ['step_1', 'step_2'],
             isParallelSafe: true,
@@ -711,7 +712,7 @@ export function decomposeGoalIntoPlan(
             workerName: 'Execution & Automation Worker',
             title:
               'Queue campaign activation and promotional updates for human approval',
-            task: `Prepare campaign execution payload and register approval request: ${text}`,
+            task: `Prepare campaign execution payload with KPI target and rollback trigger and register approval request: ${text}`,
             stageIndex: 2,
             dependsOn: ['step_4'],
             isParallelSafe: false,
@@ -834,6 +835,21 @@ export function decomposeGoalIntoPlan(
             creativeWorkers.push(wId);
           } else {
             readWorkers.push(wId);
+          }
+        }
+
+        // Cross-functional business discipline: whenever commercial/offer/marketing
+        // changes are planned, automatically ensure finance & inventory readiness checks run first.
+        const isCommercialGoal =
+          /\b(offer|discount|coupon|promo|promotion|campaign|sale|banner|price)\b/i.test(
+            text
+          );
+        if (isCommercialGoal) {
+          if (!readWorkers.includes('worker_accounts_tax')) {
+            readWorkers.push('worker_accounts_tax');
+          }
+          if (!readWorkers.includes('worker_inventory')) {
+            readWorkers.push('worker_inventory');
           }
         }
 

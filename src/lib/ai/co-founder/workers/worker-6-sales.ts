@@ -359,7 +359,9 @@ export class SalesConversionWorker implements AIWorkerInterface {
         'Prominently render trust badges below the checkout button: "Free Express Blue Dart Delivery", "6-Month Color Guarantee", "All Taxes Included".'
       );
       recommendations.push(
-        'Implement automated WhatsApp abandoned checkout recovery at 30 minutes with an instant 5% incentive.'
+        cancellationRate > 18
+          ? 'Prioritize automated WhatsApp COD verification & trust reminders (6-month warranty, 7-day return) before offering any discount; gate recovery incentives strictly to Prepaid UPI orders to curb RTO.'
+          : 'Implement automated WhatsApp abandoned checkout recovery at 30 minutes with a Prepaid-only 5% incentive (verified positive unit margin above ₹1,500 AOV).'
       );
 
       const priority =

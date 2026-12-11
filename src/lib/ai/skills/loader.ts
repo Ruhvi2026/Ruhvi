@@ -19,6 +19,7 @@ import { TOOL_PERMISSION_MAP } from '../mcp-auth';
 import { evidenceQualitySkill } from './shared/evidence-quality.skill';
 import { sourceTrustPolicySkill } from './shared/source-trust-policy.skill';
 import { promptInjectionBoundarySkill } from './shared/prompt-injection-boundary.skill';
+import { businessAcumenSkill } from './shared/business-acumen.skill';
 
 // Research skills
 import { generalWebResearchSkill } from './research/general-web-research.skill';
@@ -61,6 +62,7 @@ const RUNTIME_SKILLS_CATALOG: Record<string, RuntimeSkill> = {
   shared_evidence_quality: evidenceQualitySkill,
   shared_source_trust_policy: sourceTrustPolicySkill,
   shared_prompt_injection_boundary: promptInjectionBoundarySkill,
+  shared_business_acumen: businessAcumenSkill,
 
   // Research
   research_general_web_research: generalWebResearchSkill,

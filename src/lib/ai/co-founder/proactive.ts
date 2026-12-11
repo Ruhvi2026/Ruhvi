@@ -892,9 +892,23 @@ export async function runProactiveCronScan() {
   ) {
     try {
       const topSig = highPrioritySignals[0];
+      const { evaluateBusinessHealthSnapshot } =
+        await import('./business-governance');
+      const businessHealth = await evaluateBusinessHealthSnapshot().catch(
+        () => null
+      );
+      const readinessDirective =
+        businessHealth?.readinessMode === 'fix_operations_first'
+          ? ' [BUSINESS GATE: Store is in FIX_OPERATIONS_FIRST mode — prioritize COD/RTO/fulfillment/support stabilization; do NOT propose sitewide discounts.]'
+          : businessHealth?.readinessMode === 'protect_inventory'
+            ? ' [BUSINESS GATE: Store is in PROTECT_INVENTORY mode — prioritize restock/overstock bundles; do NOT promote low-stock SKUs.]'
+            : businessHealth?.readinessMode === 'margin_defense'
+              ? ' [BUSINESS GATE: Store is in MARGIN_DEFENSE mode — protect >= 15% net contribution margin; avoid margin-eroding coupons.]'
+              : '';
+
       const { runAutonomousCouncil } = await import('./autonomous-council');
       await runAutonomousCouncil({
-        goal: `${topSig.title}: ${topSig.recommendedAction}`,
+        goal: `${topSig.title}: ${topSig.recommendedAction}${readinessDirective}`,
         domain: topSig.category === 'OPPORTUNITY' ? 'BUSINESS' : 'OPERATIONS',
         timeframe: '7d',
         autoStageProposal: true,

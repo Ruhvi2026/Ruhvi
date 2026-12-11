@@ -2424,6 +2424,67 @@ async function executeCoFounderToolInternal(
         };
       }
 
+      case 'get_business_health_snapshot': {
+        const { evaluateBusinessHealthSnapshot } =
+          await import('./business-governance');
+        const snapshot = await evaluateBusinessHealthSnapshot();
+        return {
+          toolName,
+          success: true,
+          data: snapshot,
+          summaryForVoice: snapshot.readinessSummary,
+        };
+      }
+
+      case 'evaluate_business_decision': {
+        const actionType =
+          typeof args.action_type === 'string' && args.action_type.trim()
+            ? args.action_type.trim()
+            : 'activate_promotion_offer';
+        const { evaluateCommercialProposal } =
+          await import('./business-governance');
+        const assessment = await evaluateCommercialProposal({
+          actionType,
+          title: typeof args.title === 'string' ? args.title : undefined,
+          discountType:
+            typeof args.discount_type === 'string'
+              ? args.discount_type
+              : undefined,
+          discountValue:
+            args.discount_value !== undefined
+              ? Number(args.discount_value)
+              : undefined,
+          minOrderAmount:
+            args.min_order_amount !== undefined
+              ? Number(args.min_order_amount)
+              : undefined,
+          couponCode:
+            typeof args.coupon_code === 'string' ? args.coupon_code : undefined,
+          applicableTo:
+            typeof args.applicable_to === 'string'
+              ? args.applicable_to
+              : undefined,
+          endDate:
+            typeof args.end_date === 'string' ? args.end_date : undefined,
+          dailyAdBudgetInr:
+            args.daily_ad_budget_inr !== undefined
+              ? Number(args.daily_ad_budget_inr)
+              : undefined,
+          expectedRoas:
+            args.expected_roas !== undefined
+              ? Number(args.expected_roas)
+              : undefined,
+          prepaidOnly: Boolean(args.prepaid_only),
+          isClearance: Boolean(args.is_clearance),
+        });
+        return {
+          toolName,
+          success: true,
+          data: assessment,
+          summaryForVoice: assessment.executiveBriefEn,
+        };
+      }
+
       default:
         return {
           toolName,

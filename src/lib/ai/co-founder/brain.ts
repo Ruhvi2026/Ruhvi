@@ -15,6 +15,7 @@ import {
 } from './memory-engine';
 import { getActiveProactiveSignals } from './proactive';
 import { getWorkerRosterPromptText } from './workers/registry';
+import { FOUNDER_BUSINESS_CHARTER_PROMPT } from './business-governance';
 
 export interface CoFounderContextOptions {
   userId?: string;
@@ -468,6 +469,10 @@ ${getWorkerRosterPromptText()}
      * Use 'run_autonomous_council' (or consult AI Workers + 'delegate_to_openjarvis' / 'call_openjarvis_mcp_tool') to deliberate jointly and reach the best strategy.
      * You MAY prepare drafts safely in the database, but BEFORE going live on ruhvi.in, ALWAYS stage the final change via 'propose_for_founder_approval' so the Founder gets an interactive Yes / No notification inside RuhChat.
      * Never self-approve or make live production changes without explicit Founder confirmation.
+
+16. FOUNDER BUSINESS ORIENTATION & PROFITABILITY GATE (MANDATORY):
+${FOUNDER_BUSINESS_CHARTER_PROMPT}
+   - BEFORE proposing any offer, coupon, discount, price adjustment, or paid ad campaign, ALWAYS call 'get_business_health_snapshot' and 'evaluate_business_decision' to verify net profit after GST, COGS, shipping, packaging, PG fees, RTO risk, active offer overlap, stock runway, and rollback triggers. Refuse loss-making offers unless the Founder explicitly approves a strategic dead-stock clearance.
 
 ${memoryBlock}
 
@@ -1845,6 +1850,69 @@ export const CO_FOUNDER_TOOL_DECLARATIONS = [
         openjarvis_insights: {
           type: 'STRING',
           description: 'Optional summary of OpenJarvis input',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_business_health_snapshot',
+    description:
+      'Evaluate live 360-degree store business readiness across unit economics (net contribution after COGS, 3% GST, shipping, packaging, PG fees, RTO drag), active offers/coupons, inventory working capital, and operational/RTO bottlenecks.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'evaluate_business_decision',
+    description:
+      'Run the mandatory pre-flight Founder Business Gate & Unit Economics Profit/Loss simulation before proposing any coupon, promotion, discount, price change, promotional banner, or paid ad campaign.',
+    parameters: {
+      type: 'OBJECT',
+      required: ['action_type'],
+      properties: {
+        action_type: {
+          type: 'STRING',
+          description:
+            'activate_promotion_offer | create_coupon | publish_marketing_campaign | update_homepage_banner | update_product',
+        },
+        title: { type: 'STRING', description: 'Short offer or campaign title' },
+        discount_type: {
+          type: 'STRING',
+          description: 'percentage | fixed | flat',
+        },
+        discount_value: {
+          type: 'NUMBER',
+          description: 'Discount % or flat INR amount',
+        },
+        min_order_amount: {
+          type: 'NUMBER',
+          description: 'Minimum cart value in INR',
+        },
+        coupon_code: { type: 'STRING', description: 'Proposed coupon code' },
+        applicable_to: {
+          type: 'STRING',
+          description: 'all | category | selected_products',
+        },
+        end_date: {
+          type: 'STRING',
+          description: 'ISO expiry date for the offer',
+        },
+        daily_ad_budget_inr: {
+          type: 'NUMBER',
+          description: 'Optional daily ad spend in INR',
+        },
+        expected_roas: {
+          type: 'NUMBER',
+          description: 'Optional expected Return on Ad Spend',
+        },
+        prepaid_only: {
+          type: 'BOOLEAN',
+          description: 'Whether offer is restricted to prepaid orders',
+        },
+        is_clearance: {
+          type: 'BOOLEAN',
+          description: 'Whether this is explicit dead-stock clearance',
         },
       },
     },

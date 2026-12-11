@@ -11,6 +11,11 @@ import {
 import { isCoWorkerEnabled } from '../config';
 import { getStoreAnalytics } from '@/lib/ai/co-founder/analytics';
 import { getCompetitors } from '@/lib/ai/co-founder/competitors';
+import {
+  calculateRecommendedMinOrderThreshold,
+  computeOrderUnitEconomics,
+  evaluateBusinessHealthSnapshot,
+} from '@/lib/ai/co-founder/business-governance';
 
 export class StrategyCoWorker {
   readonly id: MarketingCoWorkerId = 'marketing_strategy';
@@ -95,14 +100,25 @@ export class StrategyCoWorker {
     }
 
     try {
-      // 1. Fetch live metrics and competitors for grounded strategy
-      const analytics = await getStoreAnalytics({ timeframe: '30d' }).catch(
-        () => null
-      );
-      const competitors = await getCompetitors().catch(() => []);
+      // 1. Fetch live metrics, unit economics health snapshot, and competitors
+      const [analytics, healthSnapshot, competitors] = await Promise.all([
+        getStoreAnalytics({ timeframe: '30d' }).catch(() => null),
+        evaluateBusinessHealthSnapshot().catch(() => null),
+        getCompetitors().catch(() => []),
+      ]);
 
       const aov =
-        (analytics as any)?.currentPeriod?.aov || analytics?.kpis?.aov || 3500;
+        (analytics as any)?.currentPeriod?.aov ||
+        analytics?.kpis?.aov ||
+        healthSnapshot?.financials.aovInr ||
+        3500;
+      const cancellationRate =
+        (analytics as any)?.currentPeriod?.cancellationRate ??
+        analytics?.kpis?.cancellationRate ??
+        healthSnapshot?.operationsAndCustomer.cancellationRatePercent ??
+        0;
+      const observedCogsRatio =
+        healthSnapshot?.financials.observedCogsRatio ?? 0.38;
       const competitorNames = competitors.map((c) => c.name);
 
       // 2. Identify Product / Theme Context
@@ -158,29 +174,73 @@ export class StrategyCoWorker {
       const primaryText = angles[0].primaryText;
       const callToAction = angles[0].callToAction;
 
-      // 3. Margin-Aware Discount Safeguards
+      // 3. Unit-Economics & Operations-Verified Offer Safeguards
       let requiredApproval = false;
       let approvalReason: string | undefined;
       let offer =
         'Free Express Blue Dart Delivery across India + Signature Velvet Box';
+      let offerUnitEconNote =
+        'Value-add packaging & express shipping protects 100% of gross margin without price dilution.';
 
-      if (
+      const wantsDiscount =
         taskLower.includes('discount') ||
         taskLower.includes('coupon') ||
         taskLower.includes('sale') ||
-        taskLower.includes('15%')
-      ) {
+        taskLower.includes('15%');
+
+      if (wantsDiscount) {
         requiredApproval = true;
         approvalReason =
-          'Promotional discount code creation requires explicit founder approval for margin safeguard.';
-        offer =
-          'Festive Offer: ₹500 OFF on orders above ₹4,000 (Code: RUHVI500)';
+          'Promotional discount code creation requires explicit founder approval and unit-economics verification.';
+        const minOrderThreshold = Math.max(
+          4000,
+          calculateRecommendedMinOrderThreshold({
+            discountType: 'fixed',
+            discountValue: 500,
+            cogsRatio: observedCogsRatio,
+            cancellationRatePercent: cancellationRate,
+            targetMarginPct: 20,
+          })
+        );
+        const econ = computeOrderUnitEconomics({
+          basketValueInr: minOrderThreshold,
+          discountType: 'fixed',
+          discountValue: 500,
+          cogsRatio: observedCogsRatio,
+          cogsSource:
+            healthSnapshot?.financials.cogsDataQuality ||
+            'estimated_benchmark_38pct',
+          cancellationRatePercent: cancellationRate,
+        });
+        offer = `Festive Offer: ₹500 OFF on orders above ₹${minOrderThreshold.toLocaleString('en-IN')} (Code: RUHVI500)`;
+        offerUnitEconNote = `Verified at ₹${minOrderThreshold.toLocaleString('en-IN')} floor: Net Contribution ₹${econ.netContributionInr}/order (${econ.netContributionMarginPercent}% margin after GST, COGS, shipping, packaging, PG, RTO; break-even lift: +${econ.breakEvenVolumeLiftPercent ?? 0}%).`;
       }
 
-      // 4. Budget Recommendation calibrated to AOV
+      // 4. Budget Recommendation calibrated to AOV & Readiness Mode
       const suggestedDailyBudgetInr = Math.max(1500, Math.round(aov * 0.8));
       const testFlightDays = 7;
       const totalBudgetInr = suggestedDailyBudgetInr * testFlightDays;
+      const activeOffersCount =
+        healthSnapshot?.financials.activeOffers.length ?? 0;
+      const opsProblems: string[] = [];
+      if (healthSnapshot?.readinessMode === 'fix_operations_first') {
+        opsProblems.push(
+          `Store is in FIX_OPERATIONS_FIRST mode (Cancellation: ${cancellationRate}%, Urgent tickets: ${healthSnapshot.operationsAndCustomer.urgentSupportTickets}). Restrict offers to Prepaid-only or resolve fulfillment bottlenecks first.`
+        );
+      }
+      if (activeOffersCount > 0 && wantsDiscount) {
+        opsProblems.push(
+          `${activeOffersCount} active promotion/coupon(s) already live—ensure non-stacking to prevent double margin bleed.`
+        );
+      }
+      if (
+        healthSnapshot &&
+        healthSnapshot.inventoryAndCashflow.criticalLowStockSkus.length > 0
+      ) {
+        opsProblems.push(
+          `Exclude ${healthSnapshot.inventoryAndCashflow.criticalLowStockSkus.length} low/out-of-stock SKUs from paid ad hooks (14-day artisan lead time).`
+        );
+      }
 
       const strategyResult: MarketingStrategyResult = {
         objective:
@@ -233,7 +293,12 @@ export class StrategyCoWorker {
           ],
           riskMitigations: [
             'Exclude existing customers from TOFU ad sets to prevent ad spend waste',
-            'Enforce minimum ₹4,000 order spend for coupons to preserve gross margin above 62%',
+            offerUnitEconNote,
+            ...(cancellationRate > 18
+              ? [
+                  `High cancellation/RTO (${cancellationRate}%): gate promotional coupons to Prepaid orders or WhatsApp COD verification.`,
+                ]
+              : []),
           ],
         },
         creativeRequirements: {
@@ -252,7 +317,7 @@ export class StrategyCoWorker {
           'Ad fatigue if single creative is scaled without fresh hook variations',
         ],
         evidence: [
-          `Current store AOV is ₹${aov.toLocaleString('en-IN')}. Campaign budget is calibrated for minimum 3x ROAS.`,
+          `Current store AOV is ₹${aov.toLocaleString('en-IN')} (${offerUnitEconNote}). Campaign budget is calibrated for minimum 3x ROAS.`,
           `Competitive benchmark: Ruhvi anti-tarnish guarantee directly counters common complaints with competitor silver plating.`,
         ],
         confidence: 'high',
@@ -269,7 +334,7 @@ export class StrategyCoWorker {
 
       const findings = [
         `Grounded strategy formulated for "${productName}" with ${angles.length} distinct ad hooks.`,
-        `Targeting calibrated around current AOV of ₹${aov.toLocaleString('en-IN')} with minimum 3.2x ROAS hurdle.`,
+        `Targeting calibrated around current AOV of ₹${aov.toLocaleString('en-IN')} with minimum 3.2x ROAS hurdle. ${offerUnitEconNote}`,
       ];
 
       const recommendations = [
@@ -290,7 +355,7 @@ export class StrategyCoWorker {
         success: true,
         findings,
         evidence: strategyResult.evidence,
-        problems: [],
+        problems: opsProblems,
         opportunities: [
           'Deploy two-video connected reel format on Instagram to maximize 3-second hook retention.',
           'Leverage margin-protected bundle discounts to pull AOV above ₹4,000.',

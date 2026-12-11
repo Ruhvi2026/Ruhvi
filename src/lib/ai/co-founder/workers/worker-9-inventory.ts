@@ -67,10 +67,10 @@ export class InventoryWorker implements AIWorkerInterface {
     try {
       const supabase = getServiceClient();
 
-      // Ingest live catalog stock
+      // Ingest live catalog stock (with cost_price for working capital analysis)
       const { data: products, error } = await supabase
         .from('products')
-        .select('id, name, sku, stock_quantity, price, status')
+        .select('id, name, sku, stock_quantity, price, cost_price, status')
         .order('stock_quantity', { ascending: true })
         .limit(100);
 
@@ -92,8 +92,29 @@ export class InventoryWorker implements AIWorkerInterface {
         dailyVelocity * (workshopLeadTimeDays + safetyBufferDays)
       ); // ~11 units
 
+      let totalWorkingCapitalTiedInr = 0;
+      const overstockSkus: {
+        name: string;
+        sku: string;
+        qty: number;
+        capitalInr: number;
+      }[] = [];
+
       for (const p of productList) {
         const qty = Number(p.stock_quantity) || 0;
+        const price = Number(p.price) || 0;
+        const unitCost =
+          Number(p.cost_price) > 0 ? Number(p.cost_price) : price * 0.38;
+        const capitalInr = Math.round(qty * unitCost);
+        totalWorkingCapitalTiedInr += capitalInr;
+        if (qty >= 25) {
+          overstockSkus.push({
+            name: p.name,
+            sku: p.sku || 'SKU-PENDING',
+            qty,
+            capitalInr,
+          });
+        }
         const daysRemaining = qty > 0 ? Math.round(qty / dailyVelocity) : 0;
         // Reproducible reorder quantity: target 30-day stock + lead-time buffer
         const recommendedRestockUnits = Math.max(
@@ -153,8 +174,13 @@ export class InventoryWorker implements AIWorkerInterface {
       }
 
       findings.push(
-        `Audited ${totalSkus} catalog SKUs: ${healthyList.length} adequately stocked, ${lowStockList.length} in low-stock status (<= 5 units), and ${criticalOutList.length} completely out of stock.`
+        `Audited ${totalSkus} catalog SKUs: ${healthyList.length} adequately stocked, ${lowStockList.length} in low-stock status (<= 5 units), and ${criticalOutList.length} completely out of stock. Total working capital in stock: ₹${totalWorkingCapitalTiedInr.toLocaleString('en-IN')}.`
       );
+      if (overstockSkus.length > 0) {
+        opportunities.push(
+          `${overstockSkus.length} high-stock SKUs hold significant working capital (top: ${overstockSkus[0].name} @ ₹${overstockSkus[0].capitalInr.toLocaleString('en-IN')}) — ideal candidates for AOV bundles instead of discounting hero items.`
+        );
+      }
 
       // Non-blocking enrichment from Catalog Intelligence
       try {
@@ -283,6 +309,8 @@ export class InventoryWorker implements AIWorkerInterface {
             lowStockCount: lowStockList.length,
             outOfStockCount: criticalOutList.length,
             totalUnitsToOrder,
+            totalWorkingCapitalTiedInr,
+            overstockSkuCount: overstockSkus.length,
           },
           criticalOutList,
           lowStockList,
