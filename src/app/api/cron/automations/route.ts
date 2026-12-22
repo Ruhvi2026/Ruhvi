@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getServiceClient } from '@/lib/supabase/service';
 import {
   sendAbandonedCartEmail,
@@ -10,6 +10,9 @@ import { runBlogPublisher } from '@/lib/cron/blog-publisher';
 import { runProactiveCronScan } from '@/lib/ai/co-founder/proactive';
 import { generateDailyMorningBriefing } from '@/lib/ai/co-founder/morning-briefing';
 import { runDailyUltronCouncil } from '@/lib/cron/daily-ultron-council';
+import { purgeExpiredVoiceNotes } from '@/lib/chat/cloudinary-audio';
+import { processEligiblePostDeliveryRewards } from '@/lib/orders/coins';
+import { GET as runWorkforcePerformanceAudit } from '@/app/api/cron/workforce-performance-audit/route';
 import {
   startAutomationRun,
   finishAutomationRun,
@@ -385,8 +388,74 @@ export async function GET(request: Request) {
       runErrors.push({ step: 'morning_briefing', error: briefingErr?.message });
     }
 
-    // 8. Daily Website Health, Abandoned Cart & RTO Analyst -> OpenUltron Autonomous Council
-    // Runs inside this same single daily Vercel cron; wakes OpenUltron on-demand (sleeps after 5m idle).
+    // 8. Consolidated Voice Notes 45-Day Cleanup (formerly /api/cron/cleanup-voice-notes)
+    try {
+      const voiceCleanup = await purgeExpiredVoiceNotes(100);
+      (results as any).voiceNotesCleanup = {
+        success: voiceCleanup.success,
+        checkedCount: voiceCleanup.checkedCount,
+        purgedCount: voiceCleanup.purgedCount,
+        errorCount: voiceCleanup.errorCount,
+      };
+    } catch (voiceErr: any) {
+      console.error('[cron/automations] Voice notes cleanup error:', voiceErr);
+      (results as any).voiceNotesCleanupError = voiceErr?.message;
+      runErrors.push({
+        step: 'cleanup_voice_notes',
+        error: voiceErr?.message,
+      });
+    }
+
+    // 9. Consolidated Post-Delivery Rewards Processing (formerly /api/cron/post-delivery-rewards)
+    try {
+      const rewardsSummary = await processEligiblePostDeliveryRewards();
+      (results as any).postDeliveryRewards = rewardsSummary;
+    } catch (rewardsErr: any) {
+      console.error(
+        '[cron/automations] Post-delivery rewards error:',
+        rewardsErr
+      );
+      (results as any).postDeliveryRewardsError = rewardsErr?.message;
+      runErrors.push({
+        step: 'post_delivery_rewards',
+        error: rewardsErr?.message,
+      });
+    }
+
+    // 10. Consolidated Workforce Performance Audit (formerly /api/cron/workforce-performance-audit)
+    try {
+      const auditReq = new NextRequest(
+        'http://localhost/api/cron/workforce-performance-audit?timeframe=7d',
+        { headers: { authorization: `Bearer ${cronSecret}` } }
+      );
+      const auditRes = await runWorkforcePerformanceAudit(auditReq);
+      const auditJson = await auditRes.json().catch(() => ({}));
+      (results as any).workforcePerformanceAudit = {
+        status: auditRes.status,
+        success: Boolean(auditJson?.success),
+        reportId: auditJson?.reportId,
+        error: auditJson?.error,
+      };
+      if (!auditRes.ok) {
+        runErrors.push({
+          step: 'workforce_performance_audit',
+          error: auditJson?.error || `HTTP ${auditRes.status}`,
+        });
+      }
+    } catch (auditErr: any) {
+      console.error(
+        '[cron/automations] Workforce performance audit error:',
+        auditErr
+      );
+      (results as any).workforcePerformanceAuditError = auditErr?.message;
+      runErrors.push({
+        step: 'workforce_performance_audit',
+        error: auditErr?.message,
+      });
+    }
+
+    // 11. Daily Website Health, Abandoned Cart & RTO Analyst -> OpenUltron Autonomous Council
+    // Placed last so all cloud/DB jobs finish before waking OpenUltron on-demand (sleeps after 5m idle).
     try {
       const councilResult = await runDailyUltronCouncil({
         remindersSentToday: results.abandonedCarts,
