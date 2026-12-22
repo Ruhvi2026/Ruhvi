@@ -19,7 +19,7 @@ describe('Two-Way Autonomous Council, RuhChat Approvals & OpenJarvis MCP', () =>
   beforeEach(() => {
     process.env = {
       ...originalEnv,
-      OPENJARVIS_URL: 'https://jarvis.ruhvi.in',
+      OPENJARVIS_URL: 'https://ultron.ruhvi.in',
       OPENJARVIS_API_KEY: 'oj_sk_test_123',
       COFOUNDER_DATA_API_CLIENT_ID: 'cf_id_test',
       COFOUNDER_DATA_API_CLIENT_SECRET: 'cf_sec_test',
@@ -201,7 +201,7 @@ describe('Two-Way Autonomous Council, RuhChat Approvals & OpenJarvis MCP', () =>
     expect(callRes.parsed).toEqual({ hits: 2 });
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://jarvis.ruhvi.in/mcp');
+    expect(url).toBe('https://ultron.ruhvi.in/mcp');
     expect(init.headers['CF-Access-Client-Id']).toBe('cf_id_test');
     expect(init.headers['CF-Access-Client-Secret']).toBe('cf_sec_test');
     expect(init.headers.Authorization).toBe('Bearer oj_sk_test_123');

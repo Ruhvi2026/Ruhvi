@@ -40,7 +40,7 @@ export interface OpenJarvisHealthResult {
 
 export function getOpenJarvisConfig(): OpenJarvisConfig {
   return {
-    baseUrl: (process.env.OPENJARVIS_URL || 'https://jarvis.ruhvi.in')
+    baseUrl: (process.env.OPENJARVIS_URL || 'https://ultron.ruhvi.in')
       .trim()
       .replace(/\/+$/, ''),
     apiKey: (process.env.OPENJARVIS_API_KEY || '').trim(),
@@ -181,7 +181,7 @@ export async function chatWithOpenJarvis(
     }),
     body: JSON.stringify(payload),
     redirect: 'manual',
-    signal: AbortSignal.timeout(45000),
+    signal: AbortSignal.timeout(90000),
   });
 
   if (isCloudflareAccessRedirect(res)) {

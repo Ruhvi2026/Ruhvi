@@ -9,6 +9,7 @@ import { runTaskScheduler } from '@/lib/cron/task-scheduler';
 import { runBlogPublisher } from '@/lib/cron/blog-publisher';
 import { runProactiveCronScan } from '@/lib/ai/co-founder/proactive';
 import { generateDailyMorningBriefing } from '@/lib/ai/co-founder/morning-briefing';
+import { runDailyUltronCouncil } from '@/lib/cron/daily-ultron-council';
 import {
   startAutomationRun,
   finishAutomationRun,
@@ -18,7 +19,7 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function GET(request: Request) {
   try {
@@ -341,8 +342,16 @@ export async function GET(request: Request) {
     }
 
     // 6. Proactive AI Co-Founder Telemetry, Anomaly Scan & Scheduled Intelligence Analysis
+    let proactiveSignalsForCouncil: Array<{
+      severity: string;
+      title: string;
+      recommendedAction?: string;
+    }> = [];
     try {
-      const proactiveResults = await runProactiveCronScan();
+      const proactiveResults = await runProactiveCronScan({
+        skipAutonomousCouncil: true,
+      });
+      proactiveSignalsForCouncil = proactiveResults.signals || [];
       (results as any).proactiveScan = proactiveResults;
 
       // Unify with Track E Shared Intelligence Scheduled Analysis (P2.6)
@@ -374,6 +383,26 @@ export async function GET(request: Request) {
       console.error('[cron/automations] Morning briefing error:', briefingErr);
       (results as any).morningBriefingError = briefingErr?.message;
       runErrors.push({ step: 'morning_briefing', error: briefingErr?.message });
+    }
+
+    // 8. Daily Website Health, Abandoned Cart & RTO Analyst -> OpenUltron Autonomous Council
+    // Runs inside this same single daily Vercel cron; wakes OpenUltron on-demand (sleeps after 5m idle).
+    try {
+      const councilResult = await runDailyUltronCouncil({
+        remindersSentToday: results.abandonedCarts,
+        proactiveSignals: proactiveSignalsForCouncil,
+      });
+      (results as any).ultronDailyCouncil = councilResult;
+    } catch (councilErr: any) {
+      console.error(
+        '[cron/automations] Daily OpenUltron council error:',
+        councilErr
+      );
+      (results as any).ultronDailyCouncilError = councilErr?.message;
+      runErrors.push({
+        step: 'ultron_daily_council',
+        error: councilErr?.message,
+      });
     }
 
     // Complete durable ledger run record

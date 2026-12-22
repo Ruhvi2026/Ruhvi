@@ -49,7 +49,7 @@ describe('/api/admin/openjarvis routes (Ruhvi DB Auth)', () => {
     });
     (checkOpenJarvisHealth as jest.Mock).mockResolvedValueOnce({
       online: true,
-      url: 'https://jarvis.ruhvi.in',
+      url: 'https://ultron.ruhvi.in',
       status: 'ok',
     });
 
