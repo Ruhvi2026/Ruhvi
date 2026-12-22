@@ -15,7 +15,7 @@ describe('OpenJarvis Server-to-Server Client', () => {
     jest.clearAllMocks();
     process.env = {
       ...originalEnv,
-      OPENJARVIS_URL: 'https://jarvis.ruhvi.in/',
+      OPENJARVIS_URL: 'https://ultron.ruhvi.in/',
       OPENJARVIS_API_KEY: 'oj_sk_test_123',
       COFOUNDER_DATA_API_CLIENT_ID: 'cf_id_123',
       COFOUNDER_DATA_API_CLIENT_SECRET: 'cf_sec_456',
@@ -29,7 +29,7 @@ describe('OpenJarvis Server-to-Server Client', () => {
 
   it('normalizes trailing slash and builds both Cloudflare Access and Bearer headers', () => {
     const cfg = getOpenJarvisConfig();
-    expect(cfg.baseUrl).toBe('https://jarvis.ruhvi.in');
+    expect(cfg.baseUrl).toBe('https://ultron.ruhvi.in');
 
     const headers = buildOpenJarvisHeaders(cfg, {
       'Content-Type': 'application/json',

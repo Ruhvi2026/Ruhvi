@@ -20,7 +20,7 @@ export interface OpenJarvisMcpCallResult {
   error?: string;
 }
 
-const DEFAULT_TIMEOUT_MS = 35_000;
+const DEFAULT_TIMEOUT_MS = 90_000;
 
 async function sendMcpJsonRpc(
   method: string,

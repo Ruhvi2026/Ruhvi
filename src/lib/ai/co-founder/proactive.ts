@@ -820,7 +820,9 @@ export async function generateExecutiveAdvisorBriefing(): Promise<
  * Scans real business telemetry, detects anomalies, evaluates safety thresholds,
  * deduplicates signals, and dispatches in-app notifications for administrative review.
  */
-export async function runProactiveCronScan() {
+export async function runProactiveCronScan(options?: {
+  skipAutonomousCouncil?: boolean;
+}) {
   const startTime = Date.now();
 
   // 1. Execute proactive scan
@@ -886,6 +888,7 @@ export async function runProactiveCronScan() {
 
   // 4. Optional Autonomous Council kick-off when top signal warrants proactive proposal
   if (
+    !options?.skipAutonomousCouncil &&
     process.env.OPENJARVIS_URL &&
     highPrioritySignals.length > 0 &&
     highPrioritySignals[0]?.recommendedAction
