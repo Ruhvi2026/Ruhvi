@@ -1,20 +1,11 @@
 {
-  "crons": [
-    {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "daily-ruhvi-automations": {
+      "schedule": "0 4 * * *",
+      "timezone": "UTC",
       "path": "/api/cron/automations",
-      "schedule": "0 4 * * *"
-    },
-    {
-      "path": "/api/cron/cleanup-voice-notes",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/cron/workforce-performance-audit",
-      "schedule": "0 5 * * *"
-    },
-    {
-      "path": "/api/cron/post-delivery-rewards",
-      "schedule": "0 6 * * *"
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
